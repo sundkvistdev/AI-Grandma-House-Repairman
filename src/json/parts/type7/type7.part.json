@@ -1,0 +1,18 @@
+{
+	"id": "type7",
+	"kind": "switch",
+	"name": "Type 7 Switch (DPDT)",
+	"codeName": "Intermediate Crossover DPDT",
+	"description": "Double-pole crossover switch for 3+ switch corridors or dual-pole isolation.",
+	"price": 24,
+	"lidName": "Type 7 DPDT Lid",
+	"hasRightRocker": false,
+	"terminals": [
+		{ "id": "A1", "label": "A1", "roleHint": "traveler", "uiX": 110, "uiY": 80 },
+		{ "id": "A2", "label": "A2", "roleHint": "traveler", "uiX": 250, "uiY": 80 },
+		{ "id": "B1", "label": "B1", "roleHint": "traveler", "uiX": 110, "uiY": 165 },
+		{ "id": "B2", "label": "B2", "roleHint": "traveler", "uiX": 250, "uiY": 165 },
+		{ "id": "PE", "label": "PE", "roleHint": "earth", "uiX": 180, "uiY": 215 }
+	],
+	"geometryFile": "type7_geometry.json"
+}

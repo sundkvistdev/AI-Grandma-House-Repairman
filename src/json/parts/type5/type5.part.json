@@ -1,0 +1,17 @@
+{
+	"id": "type5",
+	"kind": "switch",
+	"name": "Type 5 Switch (2x SPST)",
+	"codeName": "Dual 2-Gang SPST",
+	"description": "Two independent single-pole switches in one housing. LMB flips left, RMB flips right.",
+	"price": 19,
+	"lidName": "Type 5 Dual Lid",
+	"hasRightRocker": true,
+	"terminals": [
+		{ "id": "L_IN", "label": "L COM", "roleHint": "live", "uiX": 180, "uiY": 75 },
+		{ "id": "L_OUT1", "label": "OUT 1 (L)", "roleHint": "switched", "uiX": 105, "uiY": 150 },
+		{ "id": "L_OUT2", "label": "OUT 2 (R)", "roleHint": "switched", "uiX": 255, "uiY": 150 },
+		{ "id": "PE", "label": "PE", "roleHint": "earth", "uiX": 180, "uiY": 205 }
+	],
+	"geometryFile": "type5_geometry.json"
+}

@@ -1,0 +1,51 @@
+{
+	"missionId": "mission0",
+	"title": "Night Shift at Grandma's",
+	"subtitle": "3:00 AM Arrival Inspection",
+	"startingCash": 240,
+	"tasks": [
+		{
+			"id": "task_vestibule",
+			"room": "vestibule",
+			"title": "Wire Vestibule Light",
+			"description": "Mount a Type 1 switch and a cheap plastic lamp base with an incandescent bulb in the Vestibule, then wire them to the main breaker.",
+			"requiredSwitchTypes": ["type1"],
+			"requiredSwitchCount": 1,
+			"requiredLampTypes": ["fixed_plastic"],
+			"requiredBulbCategory": ["incandescent_60", "incandescent_100", "incandescent_200"],
+			"requireIndependentControl": true,
+			"requireClosedCover": true
+		},
+		{
+			"id": "task_lobby",
+			"room": "lobby",
+			"title": "Wire Lobby Brass Dome",
+			"description": "Install a switch and a polished brass fixed dome lamp base in the Lobby with a working bulb, properly grounded (PE) so the brass chassis stays safe.",
+			"requiredSwitchTypes": ["type1", "type5", "type6", "type7"],
+			"requiredSwitchCount": 1,
+			"requiredLampTypes": ["fixed_brass"],
+			"requiredBulbCategory": ["incandescent_60", "incandescent_100", "incandescent_200", "led_9", "mercury_23"],
+			"requireIndependentControl": true,
+			"requireClosedCover": true
+		},
+		{
+			"id": "task_stairwell",
+			"room": "stairwell",
+			"title": "Wire Stairwell Two-Way Circuit",
+			"description": "Install two Type 6 (SPDT) switches—one downstairs and one on the upper landing—controlling the stairwell ceiling lamp so either switch toggles the light.",
+			"requiredSwitchTypes": ["type6"],
+			"requiredSwitchCount": 2,
+			"requiredLampTypes": ["fixed_plastic", "fixed_brass", "fixed_gold", "coiled_cord", "basic_cord", "chain_rustic"],
+			"requiredBulbCategory": ["incandescent_60", "incandescent_100", "incandescent_200", "led_9", "mercury_23"],
+			"requireTwoWayToggle": true,
+			"requireClosedCover": true
+		},
+		{
+			"id": "task_grandma",
+			"room": "bedroom",
+			"title": "Meet Grandma Upstairs",
+			"description": "Climb the stairs to Grandma's upstairs bedroom and wake her for the 3:00 AM walkthrough from the front door.",
+			"isGrandmaInspection": true
+		}
+	]
+}

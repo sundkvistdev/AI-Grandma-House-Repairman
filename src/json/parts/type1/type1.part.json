@@ -1,0 +1,16 @@
+{
+	"id": "type1",
+	"kind": "switch",
+	"name": "Type 1 Switch (SPST)",
+	"codeName": "SPST 1-Gang",
+	"description": "Single-pole single-throw wall switch. Connects L_IN to L_OUT when toggled on.",
+	"price": 12,
+	"lidName": "Type 1 Switch Lid",
+	"hasRightRocker": false,
+	"terminals": [
+		{ "id": "L_IN", "label": "L IN", "roleHint": "live", "uiX": 110, "uiY": 105 },
+		{ "id": "L_OUT", "label": "L OUT", "roleHint": "switched", "uiX": 250, "uiY": 105 },
+		{ "id": "PE", "label": "PE", "roleHint": "earth", "uiX": 180, "uiY": 175 }
+	],
+	"geometryFile": "type1_geometry.json"
+}

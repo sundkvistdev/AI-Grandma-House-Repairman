@@ -1,0 +1,16 @@
+{
+	"id": "coiled_cord",
+	"kind": "lamp_base",
+	"name": "Coiled Cord Pendant",
+	"description": "Spring-coiled industrial pendant drop. Stylish and insulated.",
+	"price": 26,
+	"lidName": "Pendant Canopy",
+	"isConductiveChassis": false,
+	"mountSurface": "ceiling",
+	"terminals": [
+		{ "id": "L", "label": "L", "roleHint": "live", "uiX": 120, "uiY": 125 },
+		{ "id": "N", "label": "N", "roleHint": "neutral", "uiX": 240, "uiY": 125 },
+		{ "id": "PE", "label": "PE", "roleHint": "earth", "uiX": 180, "uiY": 185 }
+	],
+	"geometryFile": "coiled_cord_geometry.json"
+}

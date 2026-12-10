@@ -1,0 +1,16 @@
+{
+	"id": "chain_rustic",
+	"kind": "lamp_base",
+	"name": "Rustic Chain Pendant",
+	"description": "Wrought-iron chain lantern hanger. Heavy conductive chain needs PE earthing.",
+	"price": 34,
+	"lidName": "Iron Canopy Cup",
+	"isConductiveChassis": true,
+	"mountSurface": "ceiling",
+	"terminals": [
+		{ "id": "L", "label": "L", "roleHint": "live", "uiX": 105, "uiY": 115 },
+		{ "id": "N", "label": "N", "roleHint": "neutral", "uiX": 255, "uiY": 115 },
+		{ "id": "PE", "label": "PE (Chain)", "roleHint": "earth", "uiX": 180, "uiY": 185 }
+	],
+	"geometryFile": "chain_rustic_geometry.json"
+}

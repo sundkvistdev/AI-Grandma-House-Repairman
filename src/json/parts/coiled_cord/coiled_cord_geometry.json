@@ -1,0 +1,50 @@
+{
+	"hitboxSize": [0.24, 0.24, 0.56],
+	"terminalPostMode": "linear",
+	"socketZ": 0.42,
+	"bulbOffsetZ": 0.455,
+	"lightOffsetZ": 0.6,
+	"elements": [
+		{
+			"role": "base",
+			"shape": "lathe",
+			"points": [[0.0, 0.0], [0.125, 0.0], [0.115, 0.03], [0.06, 0.045], [0.036, 0.058]],
+			"segments": 24,
+			"pos": [0, 0, 0.002],
+			"rot": [1.5708, 0, 0],
+			"material": "plasticCheap"
+		},
+		{
+			"role": "base",
+			"shape": "helix",
+			"radius": 0.024,
+			"tubeRadius": 0.008,
+			"turns": 5,
+			"startZ": 0.06,
+			"lengthZ": 0.34,
+			"material": "ironRustic"
+		},
+		{
+			"role": "base",
+			"shape": "cylinder",
+			"radiusTop": 0.036,
+			"radiusBottom": 0.042,
+			"height": 0.065,
+			"segments": 18,
+			"pos": [0, 0, 0.42],
+			"rot": [1.5708, 0, 0],
+			"material": "plasticCheap"
+		},
+		{
+			"role": "cover",
+			"shape": "cylinder",
+			"radiusTop": 0.056,
+			"radiusBottom": 0.046,
+			"height": 0.025,
+			"segments": 18,
+			"pos": [0, 0, 0.395],
+			"rot": [1.5708, 0, 0],
+			"material": "plasticCheap"
+		}
+	]
+}

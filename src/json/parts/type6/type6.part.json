@@ -1,0 +1,17 @@
+{
+	"id": "type6",
+	"kind": "switch",
+	"name": "Type 6 Switch (SPDT)",
+	"codeName": "2-Way Stairwell SPDT",
+	"description": "Single-pole double-throw changeover switch. Pair two Type 6 switches for stairwell lighting.",
+	"price": 16,
+	"lidName": "Type 6 SPDT Lid",
+	"hasRightRocker": false,
+	"terminals": [
+		{ "id": "COM", "label": "COM", "roleHint": "live", "uiX": 180, "uiY": 75 },
+		{ "id": "L1", "label": "L1", "roleHint": "traveler", "uiX": 105, "uiY": 155 },
+		{ "id": "L2", "label": "L2", "roleHint": "traveler", "uiX": 255, "uiY": 155 },
+		{ "id": "PE", "label": "PE", "roleHint": "earth", "uiX": 180, "uiY": 205 }
+	],
+	"geometryFile": "type6_geometry.json"
+}

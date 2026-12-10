@@ -1,0 +1,211 @@
+{
+	"id": "house0",
+	"name": "Grandma's 3-Story Cottage",
+	"description": "Two-story residence with ground floor vestibule, lobby, kitchen, bathroom, concrete basement, and upstairs bedroom.",
+	"floorHeight": 3.0,
+	"playerEyeHeight": 1.66,
+	"playerRadius": 0.34,
+	"playerSpawn": { "x": 0, "y": 0, "z": 5.6 },
+	"grandmaBedPose": {
+		"position": { "x": -2.8, "y": 3.72, "z": -3.4 },
+		"rotation": [-1.5708, 0, 0]
+	},
+	"grandmaDoorSpawn": {
+		"position": { "x": 0, "y": 0, "z": 8.15 },
+		"doorEntryPoint": { "x": 0, "y": 0, "z": 6.1 }
+	},
+	"initialBreaker": {
+		"id": "breaker_main",
+		"kind": "breaker",
+		"subType": "main",
+		"room": "vestibule",
+		"position": { "x": -2.91, "y": 1.48, "z": 4.0 },
+		"normal": { "x": 1, "y": 0, "z": 0 }
+	},
+	"rooms": [
+		{ "id": "vestibule", "minX": -3.15, "maxX": 3.15, "minY": -0.2, "maxY": 3.1, "minZ": 3.0, "maxZ": 7.15 },
+		{ "id": "kitchen", "minX": -8.65, "maxX": -4.55, "minY": -0.2, "maxY": 3.1, "minZ": -3.15, "maxZ": 3.15 },
+		{ "id": "bathroom", "minX": -4.65, "maxX": -1.55, "minY": -0.2, "maxY": 3.1, "minZ": -7.65, "maxZ": -3.05 },
+		{ "id": "basement", "minX": -4.65, "maxX": 4.65, "minY": -3.2, "maxY": -0.25, "minZ": -7.65, "maxZ": -1.4 },
+		{ "id": "bedroom", "minX": -4.65, "maxX": 1.55, "minY": 2.6, "maxY": 6.2, "minZ": -4.65, "maxZ": 0.65 },
+		{ "id": "stairwell", "minX": 1.45, "maxX": 4.65, "minY": -0.2, "maxY": 6.2, "minZ": -4.65, "maxZ": 2.98 },
+		{ "id": "lobby", "minX": -4.65, "maxX": 1.55, "minY": -0.2, "maxY": 2.95, "minZ": -3.1, "maxZ": 3.05 }
+	],
+	"stairRamps": [
+		{
+			"id": "main_stairs_up",
+			"minX": 2.02,
+			"maxX": 4.48,
+			"minZ": -1.55,
+			"maxZ": 1.6,
+			"startZ": 1.5,
+			"endZ": -1.5,
+			"startY": 0.0,
+			"endY": 3.0,
+			"minCurrentY": -0.5,
+			"maxCurrentY": 4.0
+		},
+		{
+			"id": "basement_stairs_down",
+			"minX": -1.45,
+			"maxX": 1.45,
+			"minZ": -7.45,
+			"maxZ": -3.02,
+			"startZ": -3.1,
+			"endZ": -6.3,
+			"startY": 0.0,
+			"endY": -3.0,
+			"minCurrentY": -3.5,
+			"maxCurrentY": 1.2
+		}
+	],
+	"upperFloorZones": [
+		{ "minX": -4.65, "maxX": 4.65, "minZ": -4.65, "maxZ": 0.65, "y": 3.0, "minCurrentY": 1.8 }
+	],
+	"basementFloorZones": [
+		{ "minX": -4.65, "maxX": 4.65, "minZ": -7.65, "maxZ": -1.4, "y": -3.0, "maxCurrentY": -1.3 }
+	],
+	"recommendedSlots": [
+		{
+			"id": "slot_vestibule_switch",
+			"room": "vestibule",
+			"kind": "switch",
+			"label": "Vestibule Switch Spot (Type 1)",
+			"hintSubType": "type1",
+			"position": { "x": 2.91, "y": 1.35, "z": 4.8 },
+			"normal": { "x": -1, "y": 0, "z": 0 }
+		},
+		{
+			"id": "slot_vestibule_lamp",
+			"room": "vestibule",
+			"kind": "lamp",
+			"label": "Vestibule Ceiling Lamp Spot (Cheap Plastic)",
+			"hintSubType": "fixed_plastic",
+			"position": { "x": 0, "y": 2.93, "z": 5.0 },
+			"normal": { "x": 0, "y": -1, "z": 0 }
+		},
+		{
+			"id": "slot_lobby_switch",
+			"room": "lobby",
+			"kind": "switch",
+			"label": "Lobby Switch Spot",
+			"hintSubType": "type1",
+			"position": { "x": -4.41, "y": 1.35, "z": 1.5 },
+			"normal": { "x": 1, "y": 0, "z": 0 }
+		},
+		{
+			"id": "slot_lobby_lamp",
+			"room": "lobby",
+			"kind": "lamp",
+			"label": "Lobby Ceiling Lamp Spot (Brass Dome)",
+			"hintSubType": "fixed_brass",
+			"position": { "x": -1.2, "y": 2.88, "z": 0.0 },
+			"normal": { "x": 0, "y": -1, "z": 0 }
+		},
+		{
+			"id": "slot_stair_switch_down",
+			"room": "stairwell",
+			"kind": "switch",
+			"label": "Stairwell Bottom Switch (Type 6)",
+			"hintSubType": "type6",
+			"position": { "x": 4.41, "y": 1.35, "z": 1.9 },
+			"normal": { "x": -1, "y": 0, "z": 0 }
+		},
+		{
+			"id": "slot_stair_switch_up",
+			"room": "stairwell",
+			"kind": "switch",
+			"label": "Stairwell Top Switch (Type 6)",
+			"hintSubType": "type6",
+			"position": { "x": 4.41, "y": 4.35, "z": -2.2 },
+			"normal": { "x": -1, "y": 0, "z": 0 }
+		},
+		{
+			"id": "slot_stair_lamp",
+			"room": "stairwell",
+			"kind": "lamp",
+			"label": "Stairwell Ceiling Lamp Spot",
+			"hintSubType": "coiled_cord",
+			"position": { "x": 3.1, "y": 5.93, "z": -0.4 },
+			"normal": { "x": 0, "y": -1, "z": 0 }
+		},
+		{
+			"id": "slot_kitchen_lamp",
+			"room": "kitchen",
+			"kind": "lamp",
+			"label": "Kitchen Pendant Lamp Spot (Optional)",
+			"hintSubType": "basic_cord",
+			"position": { "x": -6.5, "y": 2.93, "z": 0.0 },
+			"normal": { "x": 0, "y": -1, "z": 0 }
+		},
+		{
+			"id": "slot_bathroom_lamp",
+			"room": "bathroom",
+			"kind": "lamp",
+			"label": "Bathroom Dome Spot (Optional)",
+			"hintSubType": "fixed_plastic",
+			"position": { "x": -3.0, "y": 2.93, "z": -5.2 },
+			"normal": { "x": 0, "y": -1, "z": 0 }
+		},
+		{
+			"id": "slot_basement_lamp",
+			"room": "basement",
+			"kind": "lamp",
+			"label": "Basement Work Light Spot (Optional)",
+			"hintSubType": "chain_rustic",
+			"position": { "x": 0.0, "y": -0.18, "z": -3.2 },
+			"normal": { "x": 0, "y": -1, "z": 0 }
+		},
+		{
+			"id": "slot_bedroom_lamp",
+			"room": "bedroom",
+			"kind": "lamp",
+			"label": "Upstairs Bedroom Lamp Spot (Optional)",
+			"hintSubType": "fixed_gold",
+			"position": { "x": -1.5, "y": 5.93, "z": -2.0 },
+			"normal": { "x": 0, "y": -1, "z": 0 }
+		}
+	],
+	"grandmaWaypoints": [
+		{
+			"id": "wp_vestibule_enter",
+			"room": "vestibule",
+			"position": { "x": 1.85, "y": 0, "z": 4.8 },
+			"lookTarget": { "x": 2.91, "y": 1.35, "z": 4.8 },
+			"reachFixtureRoom": "vestibule",
+			"dialogue": "Brrr! 3 AM and pitch dark... Let's flip the vestibule switch first!"
+		},
+		{
+			"id": "wp_lobby_switch",
+			"room": "lobby",
+			"position": { "x": -3.3, "y": 0, "z": 1.5 },
+			"lookTarget": { "x": -4.41, "y": 1.35, "z": 1.5 },
+			"reachFixtureRoom": "lobby",
+			"dialogue": "Now let's test the fancy brass dome in the lobby..."
+		},
+		{
+			"id": "wp_stair_bottom",
+			"room": "stairwell",
+			"position": { "x": 3.25, "y": 0, "z": 1.9 },
+			"lookTarget": { "x": 4.41, "y": 1.35, "z": 1.9 },
+			"reachFixtureRoom": "stairwell",
+			"dialogue": "Heading upstairs! Testing the bottom stairwell switch..."
+		},
+		{
+			"id": "wp_stair_top",
+			"room": "stairwell",
+			"position": { "x": 3.25, "y": 3.0, "z": -2.2 },
+			"lookTarget": { "x": 4.41, "y": 4.35, "z": -2.2 },
+			"reachFixtureRoom": "stairwell",
+			"dialogue": "And let's make sure the upstairs switch toggles the stairwell light back off..."
+		},
+		{
+			"id": "wp_upstairs_bedroom",
+			"room": "bedroom",
+			"position": { "x": -0.6, "y": 3.0, "z": -2.6 },
+			"lookTarget": { "x": -2.6, "y": 3.6, "z": -3.2 },
+			"dialogue": "Home safe in my upstairs bedroom without a single spark! Good job, apprentice!"
+		}
+	],
+	"geometryFile": "house0_geometry.json"
+}

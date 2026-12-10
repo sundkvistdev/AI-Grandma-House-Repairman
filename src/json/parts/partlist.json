@@ -1,0 +1,20 @@
+{
+	"parts": [
+		"breaker_main/breaker_main.part.json",
+		"type1/type1.part.json",
+		"type5/type5.part.json",
+		"type6/type6.part.json",
+		"type7/type7.part.json",
+		"fixed_plastic/fixed_plastic.part.json",
+		"fixed_brass/fixed_brass.part.json",
+		"fixed_gold/fixed_gold.part.json",
+		"coiled_cord/coiled_cord.part.json",
+		"basic_cord/basic_cord.part.json",
+		"chain_rustic/chain_rustic.part.json",
+		"incandescent_60/incandescent_60.part.json",
+		"incandescent_100/incandescent_100.part.json",
+		"incandescent_200/incandescent_200.part.json",
+		"led_9/led_9.part.json",
+		"mercury_23/mercury_23.part.json"
+	]
+}

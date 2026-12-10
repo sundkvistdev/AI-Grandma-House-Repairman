@@ -1,0 +1,13 @@
+{
+	"id": "incandescent_60",
+	"kind": "bulb",
+	"name": "60W Incandescent Bulb",
+	"category": "fragile",
+	"description": "Warm tungsten glow (2700K). Fragile filament; draws 0.26 A at 230 V.",
+	"watts": 60,
+	"price": 4,
+	"colorHex": "#ffbe6b",
+	"warmupSeconds": 0.15,
+	"maxOvervoltageRatio": 1.25,
+	"geometryFile": "incandescent_60_geometry.json"
+}

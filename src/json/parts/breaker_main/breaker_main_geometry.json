@@ -1,0 +1,100 @@
+{
+	"hitboxSize": [0.5, 0.62, 0.22],
+	"terminalPostMode": "busbar",
+	"elements": [
+		{
+			"role": "base",
+			"shape": "box",
+			"size": [0.46, 0.58, 0.08],
+			"pos": [0, 0, 0.03],
+			"material": "steelBrushed"
+		},
+		{
+			"role": "base",
+			"shape": "box",
+			"size": [0.4, 0.5, 0.02],
+			"pos": [0, 0, 0.068],
+			"material": "#1b2028",
+			"roughness": 0.75
+		},
+		{
+			"role": "base",
+			"shape": "box",
+			"size": [0.08, 0.05, 0.03],
+			"pos": [-0.11, -0.14, 0.085],
+			"material": "#a85728",
+			"roughness": 0.45
+		},
+		{
+			"role": "base",
+			"shape": "box",
+			"size": [0.08, 0.05, 0.03],
+			"pos": [0, -0.14, 0.085],
+			"material": "#2a69b8",
+			"roughness": 0.45
+		},
+		{
+			"role": "base",
+			"shape": "box",
+			"size": [0.08, 0.05, 0.03],
+			"pos": [0.11, -0.14, 0.085],
+			"material": "#6fa832",
+			"roughness": 0.45
+		},
+		{
+			"role": "base",
+			"shape": "cylinder",
+			"radiusTop": 0.013,
+			"radiusBottom": 0.013,
+			"height": 0.02,
+			"segments": 10,
+			"pos": [-0.11, -0.14, 0.1],
+			"rot": [1.5708, 0, 0],
+			"material": "copperTerminal"
+		},
+		{
+			"role": "base",
+			"shape": "cylinder",
+			"radiusTop": 0.013,
+			"radiusBottom": 0.013,
+			"height": 0.02,
+			"segments": 10,
+			"pos": [0, -0.14, 0.1],
+			"rot": [1.5708, 0, 0],
+			"material": "copperTerminal"
+		},
+		{
+			"role": "base",
+			"shape": "cylinder",
+			"radiusTop": 0.013,
+			"radiusBottom": 0.013,
+			"height": 0.02,
+			"segments": 10,
+			"pos": [0.11, -0.14, 0.1],
+			"rot": [1.5708, 0, 0],
+			"material": "copperTerminal"
+		},
+		{
+			"role": "base",
+			"shape": "box",
+			"size": [0.14, 0.14, 0.05],
+			"pos": [0, 0.1, 0.085],
+			"material": "plasticCheap"
+		},
+		{
+			"role": "leftRocker",
+			"shape": "box",
+			"size": [0.09, 0.035, 0.045],
+			"pos": [0, 0.1, 0.115],
+			"material": "#d93829",
+			"roughness": 0.4
+		},
+		{
+			"role": "cover",
+			"shape": "box",
+			"size": [0.45, 0.57, 0.015],
+			"pos": [0, 0, 0.08],
+			"material": "steelBrushed"
+		}
+	]
+}

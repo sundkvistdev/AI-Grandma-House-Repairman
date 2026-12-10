@@ -1,0 +1,14 @@
+{
+	"id": "main",
+	"kind": "breaker",
+	"name": "Main Breaker Box (230V AC)",
+	"description": "Residential distribution panel with L, N, and PE busbars plus 32A MCB.",
+	"price": 0,
+	"lidName": "Breaker Door",
+	"terminals": [
+		{ "id": "L_MAIN", "label": "L (230V AC)", "roleHint": "live", "uiX": 95, "uiY": 115 },
+		{ "id": "N_MAIN", "label": "N (Neutral)", "roleHint": "neutral", "uiX": 180, "uiY": 115 },
+		{ "id": "PE_MAIN", "label": "PE (Earth)", "roleHint": "earth", "uiX": 265, "uiY": 115 }
+	],
+	"geometryFile": "breaker_main_geometry.json"
+}

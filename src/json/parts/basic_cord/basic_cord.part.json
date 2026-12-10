@@ -1,0 +1,15 @@
+{
+	"id": "basic_cord",
+	"kind": "lamp_base",
+	"name": "Basic Cord Pendant",
+	"description": "Bare fabric-sheathed drop cord with E27 socket. Cheap and cheerful.",
+	"price": 9,
+	"lidName": "Cord Grip Cap",
+	"isConductiveChassis": false,
+	"mountSurface": "ceiling",
+	"terminals": [
+		{ "id": "L", "label": "L", "roleHint": "live", "uiX": 120, "uiY": 125 },
+		{ "id": "N", "label": "N", "roleHint": "neutral", "uiX": 240, "uiY": 125 }
+	],
+	"geometryFile": "basic_cord_geometry.json"
+}

@@ -1,0 +1,6 @@
+{
+	"bulbShape": "led_dome",
+	"collarRadius": 0.027,
+	"globeRadius": 0.044,
+	"globeOffsetZ": 0.054
+}

@@ -1,0 +1,13 @@
+{
+	"id": "led_9",
+	"kind": "bulb",
+	"name": "9W Warm LED Bulb",
+	"category": "durable",
+	"description": "Durable solid-state driver. Instant light, only 0.04 A draw, tolerates voltage sag.",
+	"watts": 9,
+	"price": 12,
+	"colorHex": "#ffe6b8",
+	"warmupSeconds": 0.05,
+	"maxOvervoltageRatio": 1.45,
+	"geometryFile": "led_9_geometry.json"
+}

@@ -1,0 +1,13 @@
+{
+	"id": "incandescent_100",
+	"kind": "bulb",
+	"name": "100W Incandescent Bulb",
+	"category": "fragile",
+	"description": "Bright warm tungsten lamp. Draws 0.43 A; runs hot in cramped domes.",
+	"watts": 100,
+	"price": 6,
+	"colorHex": "#ffc978",
+	"warmupSeconds": 0.2,
+	"maxOvervoltageRatio": 1.2,
+	"geometryFile": "incandescent_100_geometry.json"
+}

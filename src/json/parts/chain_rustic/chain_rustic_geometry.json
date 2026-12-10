@@ -1,0 +1,50 @@
+{
+	"hitboxSize": [0.24, 0.24, 0.54],
+	"terminalPostMode": "linear",
+	"socketZ": 0.37,
+	"bulbOffsetZ": 0.405,
+	"lightOffsetZ": 0.55,
+	"elements": [
+		{
+			"role": "base",
+			"shape": "lathe",
+			"points": [[0.0, 0.0], [0.135, 0.0], [0.122, 0.032], [0.068, 0.048], [0.042, 0.062]],
+			"segments": 24,
+			"pos": [0, 0, 0.002],
+			"rot": [1.5708, 0, 0],
+			"material": "ironRustic"
+		},
+		{
+			"role": "base",
+			"shape": "chain",
+			"links": 6,
+			"radius": 0.022,
+			"tubeRadius": 0.0055,
+			"startZ": 0.08,
+			"stepZ": 0.048,
+			"material": "ironRustic"
+		},
+		{
+			"role": "base",
+			"shape": "cylinder",
+			"radiusTop": 0.036,
+			"radiusBottom": 0.042,
+			"height": 0.065,
+			"segments": 18,
+			"pos": [0, 0, 0.37],
+			"rot": [1.5708, 0, 0],
+			"material": "ironRustic"
+		},
+		{
+			"role": "cover",
+			"shape": "cylinder",
+			"radiusTop": 0.056,
+			"radiusBottom": 0.046,
+			"height": 0.025,
+			"segments": 18,
+			"pos": [0, 0, 0.345],
+			"rot": [1.5708, 0, 0],
+			"material": "ironRustic"
+		}
+	]
+}

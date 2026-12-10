@@ -1,0 +1,15 @@
+{
+	"id": "fixed_plastic",
+	"kind": "lamp_base",
+	"name": "Fixed Base (Cheap Plastic)",
+	"description": "Budget molded bakelite ceiling rosette. Insulated housing; requires no earth strap.",
+	"price": 10,
+	"lidName": "Plastic Collar Cap",
+	"isConductiveChassis": false,
+	"mountSurface": "wall_or_ceiling",
+	"terminals": [
+		{ "id": "L", "label": "L", "roleHint": "live", "uiX": 120, "uiY": 125 },
+		{ "id": "N", "label": "N", "roleHint": "neutral", "uiX": 240, "uiY": 125 }
+	],
+	"geometryFile": "fixed_plastic_geometry.json"
+}

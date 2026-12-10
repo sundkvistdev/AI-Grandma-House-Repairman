@@ -1,0 +1,16 @@
+{
+	"id": "fixed_gold",
+	"kind": "lamp_base",
+	"name": "Fixed Base (Exquisite Gold)",
+	"description": "24k gold-plated heirloom chandelier rosette. Expensive as hell; demands proper PE grounding.",
+	"price": 145,
+	"lidName": "Gold Filigree Collar",
+	"isConductiveChassis": true,
+	"mountSurface": "wall_or_ceiling",
+	"terminals": [
+		{ "id": "L", "label": "L", "roleHint": "live", "uiX": 105, "uiY": 115 },
+		{ "id": "N", "label": "N", "roleHint": "neutral", "uiX": 255, "uiY": 115 },
+		{ "id": "PE", "label": "PE (Gold Frame)", "roleHint": "earth", "uiX": 180, "uiY": 185 }
+	],
+	"geometryFile": "fixed_gold_geometry.json"
+}

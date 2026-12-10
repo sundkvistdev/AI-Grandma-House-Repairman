@@ -1,0 +1,51 @@
+{
+	"hitboxSize": [0.24, 0.24, 0.34],
+	"terminalPostMode": "linear",
+	"socketZ": 0.075,
+	"bulbOffsetZ": 0.11,
+	"lightOffsetZ": 0.255,
+	"elements": [
+		{
+			"role": "base",
+			"shape": "lathe",
+			"points": [[0.0, 0.0], [0.13, 0.0], [0.12, 0.032], [0.065, 0.048], [0.04, 0.06]],
+			"segments": 24,
+			"pos": [0, 0, 0.002],
+			"rot": [1.5708, 0, 0],
+			"material": "brassPolished"
+		},
+		{
+			"role": "base",
+			"shape": "cylinder",
+			"radiusTop": 0.036,
+			"radiusBottom": 0.042,
+			"height": 0.065,
+			"segments": 18,
+			"pos": [0, 0, 0.075],
+			"rot": [1.5708, 0, 0],
+			"material": "brassPolished"
+		},
+		{
+			"role": "cover",
+			"shape": "torus",
+			"radius": 0.16,
+			"tube": 0.016,
+			"radialSegments": 10,
+			"tubularSegments": 28,
+			"pos": [0, 0, 0.065],
+			"material": "brassPolished"
+		},
+		{
+			"role": "cover",
+			"shape": "dome",
+			"radius": 0.16,
+			"widthSegments": 20,
+			"heightSegments": 14,
+			"thetaLength": 1.728,
+			"pos": [0, 0, 0.065],
+			"rot": [1.5708, 0, 0],
+			"material": "frostedDome",
+			"renderOrder": 2
+		}
+	]
+}

@@ -1,0 +1,13 @@
+{
+	"id": "incandescent_200",
+	"kind": "bulb",
+	"name": "200W Incandescent Flood",
+	"category": "fragile",
+	"description": "Blinding 200W filament heater. Draws 0.87 A; chews through undersized bargain wire.",
+	"watts": 200,
+	"price": 11,
+	"colorHex": "#ffd99a",
+	"warmupSeconds": 0.25,
+	"maxOvervoltageRatio": 1.15,
+	"geometryFile": "incandescent_200_geometry.json"
+}

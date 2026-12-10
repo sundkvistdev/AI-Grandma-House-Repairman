@@ -1,0 +1,13 @@
+{
+	"id": "mercury_23",
+	"kind": "bulb",
+	"name": "23W Mercury Energy Saver",
+	"category": "hazardous",
+	"description": "Hazardous CFL spiral. Starts miserably dim, smells faintly of ozone, takes 10s to warm up.",
+	"watts": 23,
+	"price": 5,
+	"colorHex": "#c9e8b9",
+	"warmupSeconds": 10.0,
+	"maxOvervoltageRatio": 1.25,
+	"geometryFile": "mercury_23_geometry.json"
+}

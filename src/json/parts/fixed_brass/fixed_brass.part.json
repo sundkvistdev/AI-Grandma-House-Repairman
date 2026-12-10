@@ -1,0 +1,16 @@
+{
+	"id": "fixed_brass",
+	"kind": "lamp_base",
+	"name": "Fixed Dome (Shiny Brass)",
+	"description": "Polished brass dome luminaire with frosted glass diffuser. Metal housing must be earthed (PE).",
+	"price": 38,
+	"lidName": "Brass Dome Shade",
+	"isConductiveChassis": true,
+	"mountSurface": "wall_or_ceiling",
+	"terminals": [
+		{ "id": "L", "label": "L", "roleHint": "live", "uiX": 105, "uiY": 115 },
+		{ "id": "N", "label": "N", "roleHint": "neutral", "uiX": 255, "uiY": 115 },
+		{ "id": "PE", "label": "PE (Chassis)", "roleHint": "earth", "uiX": 180, "uiY": 185 }
+	],
+	"geometryFile": "fixed_brass_geometry.json"
+}
