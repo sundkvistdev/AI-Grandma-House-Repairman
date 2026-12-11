@@ -1,4 +1,5 @@
 import { ElectricalCatalogTypes } from "./ElectricalCatalogTypes";
+import { EditorCoreTypes } from "../editor/EditorCoreTypes";
 
 export namespace PartCatalogLoaderTypes {
 	export type GeometryElementRole = "base" | "cover" | "leftRocker" | "rightRocker" | "heatIndicator";
@@ -60,6 +61,8 @@ export namespace PartCatalogLoaderTypes {
 
 	export interface PartSubpartNode {
 		id?: string;
+		label?: string;
+		layerId?: string;
 		type: "subpart";
 		template: SubpartTemplateKind;
 		role?: GeometryElementRole;
@@ -74,6 +77,8 @@ export namespace PartCatalogLoaderTypes {
 
 	export interface PartGeometryElement {
 		id?: string;
+		label?: string;
+		layerId?: string;
 		role: GeometryElementRole;
 		shape: GeometryShapeKind;
 		material: string;
@@ -103,6 +108,7 @@ export namespace PartCatalogLoaderTypes {
 	}
 
 	export interface FixtureGeometryDefinition {
+		layers?: EditorCoreTypes.EditorLayerDef[];
 		hitboxSize: [number, number, number];
 		terminalPostMode: "busbar" | "ring" | "linear";
 		socketZ?: number;

@@ -26,6 +26,7 @@ import { GraphicsSettings } from "./simulation/GraphicsSettings";
 import { GraphicsSettingsTypes } from "./simulation/GraphicsSettingsTypes";
 import { DeveloperContentStore } from "./simulation/DeveloperContentStore";
 import { GrandmaPathfinder } from "./simulation/GrandmaPathfinder";
+import { KeybindManager } from "./input/KeybindManager";
 
 const TOOL_ORDER: ElectricalCatalogTypes.ToolMode[] = [
 	"hand",
@@ -1204,10 +1205,47 @@ export const GameApp: React.FC = () => {
 		houseRevision,
 	]);
 
-	// Global keyboard shortcuts (Start on Title, Tool hotkeys, Shop, Settings, Save/Load, Cheats, Dev Editor, Pause)
+	// Sync single active KeybindManager group + cutscene priority layer automatically
+	useEffect(() => {
+		KeybindManager.setRuntimeLayerEnabled("cutscene_override", cutsceneActive);
+		if (devEditorOpen) {
+			// DeveloperEditorModal / active sub-editor owns the active group ("house_editor" | "part_editor" | "mission_editor")
+			return;
+		}
+		if (wiringFixtureId) {
+			KeybindManager.setActiveGroup("cad_wiring");
+		} else if (shopOpen || settingsOpen || saveLoadOpen || taggerTarget || cheatConsoleOpen) {
+			KeybindManager.setActiveGroup("modal_ui");
+		} else {
+			KeybindManager.setActiveGroup("gameplay");
+		}
+	}, [
+		devEditorOpen,
+		wiringFixtureId,
+		shopOpen,
+		settingsOpen,
+		saveLoadOpen,
+		taggerTarget,
+		cheatConsoleOpen,
+		cutsceneActive,
+	]);
+
+	// Global keyboard shortcuts powered by layered KeybindManager
 	useEffect(() => {
 		const onKey = (e: KeyboardEvent) => {
-			if (e.code === "F10") {
+			if (e.defaultPrevented) return;
+
+			// Allow closing Dev Studio with Escape when child editors didn't already consume it to unlock axis
+			if (devEditorOpen && e.code === "Escape") {
+				e.preventDefault();
+				setDevEditorOpen(false);
+				return;
+			}
+
+			const match = KeybindManager.resolveEvent(e);
+			const act = match?.binding.action;
+
+			if (act === "toggle_dev_editor") {
 				e.preventDefault();
 				setShopOpen(false);
 				setSettingsOpen(false);
@@ -1220,19 +1258,15 @@ export const GameApp: React.FC = () => {
 			}
 
 			if (devEditorOpen) {
-				if (e.code === "Escape") {
-					e.preventDefault();
-					setDevEditorOpen(false);
-				}
 				return;
 			}
 
-			if (e.code === "F5" && (gameState === "playing" || gameState === "paused")) {
+			if (act === "quick_save" && (gameState === "playing" || gameState === "paused")) {
 				e.preventDefault();
 				saveToSlot("slot1");
 				return;
 			}
-			if (e.code === "F9" && gameState !== "gameover") {
+			if (act === "quick_load" && gameState !== "gameover") {
 				e.preventDefault();
 				loadFromSlot("slot1");
 				return;
@@ -1240,7 +1274,7 @@ export const GameApp: React.FC = () => {
 
 			if (gameState === "title") {
 				if (saveLoadOpen || settingsOpen) {
-					if (e.code === "Escape") {
+					if (act === "modal_close" || e.code === "Escape") {
 						e.preventDefault();
 						setSaveLoadOpen(false);
 						setSettingsOpen(false);
@@ -1250,7 +1284,7 @@ export const GameApp: React.FC = () => {
 				if (e.code === "Enter" || e.code === "Space") {
 					e.preventDefault();
 					startShift();
-				} else if (e.code === "KeyO") {
+				} else if (act === "toggle_settings") {
 					e.preventDefault();
 					setSettingsOpen((prev) => !prev);
 				}
@@ -1260,7 +1294,7 @@ export const GameApp: React.FC = () => {
 				return;
 			}
 
-			if (e.code === "Escape") {
+			if (act === "modal_close" || e.code === "Escape") {
 				e.preventDefault();
 				if (cheatConsoleOpen) {
 					setCheatConsoleOpen(false);
@@ -1292,7 +1326,7 @@ export const GameApp: React.FC = () => {
 				return;
 			}
 
-			if (e.code === "Backquote") {
+			if (act === "toggle_cheat_console") {
 				e.preventDefault();
 				setShopOpen(false);
 				setSettingsOpen(false);
@@ -1307,19 +1341,21 @@ export const GameApp: React.FC = () => {
 				return;
 			}
 
-			if (e.code === "KeyO" && !wiringFixtureId) {
+			if (act === "toggle_settings" && !wiringFixtureId) {
 				e.preventDefault();
 				setShopOpen(false);
 				setSettingsOpen((prev) => !prev);
 				return;
 			}
 
-			if (e.code === "KeyP" && !shopOpen && !wiringFixtureId && !settingsOpen) {
+			if (act === "toggle_pause" && !shopOpen && !wiringFixtureId && !settingsOpen) {
+				e.preventDefault();
 				setGameState((prev) => (prev === "playing" ? "paused" : "playing"));
 				return;
 			}
 
-			if (e.code === "KeyM") {
+			if (act === "toggle_mute") {
+				e.preventDefault();
 				setMuted((prev) => {
 					const next = !prev;
 					soundRef.current?.setMuted(next);
@@ -1328,16 +1364,25 @@ export const GameApp: React.FC = () => {
 				return;
 			}
 
-			if (gameState !== "playing" || cutsceneActive) return;
+			if (gameState !== "playing") return;
 
-			if (e.code === "KeyB") {
+			if (cutsceneActive) {
+				if (act === "skip_cutscene") {
+					e.preventDefault();
+					finalizeGrandmaInspection();
+				}
+				return;
+			}
+
+			if (act === "open_shop") {
+				e.preventDefault();
 				setWiringFixtureId(null);
 				setSettingsOpen(false);
 				setShopOpen((prev) => !prev);
 				return;
 			}
 
-			if (e.code === "Tab") {
+			if (act === "toggle_tasks") {
 				e.preventDefault();
 				setShowMissionLog((prev) => !prev);
 				return;
@@ -1345,12 +1390,12 @@ export const GameApp: React.FC = () => {
 
 			if (shopOpen || wiringFixtureId || settingsOpen) return;
 
-			if (e.code === "Digit1") setTool("hand");
-			if (e.code === "Digit2") setTool("screwdriver");
-			if (e.code === "Digit3") setTool("hammer");
-			if (e.code === "Digit4") setTool("wire");
-			if (e.code === "Digit5") setTool("multimeter");
-			if (e.code === "Digit6") setTool("tagger");
+			if (act === "tool_hand") setTool("hand");
+			else if (act === "tool_screwdriver") setTool("screwdriver");
+			else if (act === "tool_hammer") setTool("hammer");
+			else if (act === "tool_wire") setTool("wire");
+			else if (act === "tool_multimeter") setTool("multimeter");
+			else if (act === "tool_tagger") setTool("tagger");
 		};
 
 		window.addEventListener("keydown", onKey);
@@ -1368,6 +1413,7 @@ export const GameApp: React.FC = () => {
 		startShift,
 		saveToSlot,
 		loadFromSlot,
+		finalizeGrandmaInspection,
 	]);
 
 	const handleLiveWireShock = useCallback(

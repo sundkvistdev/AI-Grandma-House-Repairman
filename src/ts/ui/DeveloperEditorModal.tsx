@@ -1,10 +1,11 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { HouseLoaderTypes } from "../simulation/HouseLoaderTypes";
 import { DeveloperContentStore } from "../simulation/DeveloperContentStore";
+import { KeybindManager } from "../input/KeybindManager";
 import { HouseGeometryEditor } from "./editor/HouseGeometryEditor";
 import { PartAssetEditor } from "./editor/PartAssetEditor";
 import { MissionEditorPanel } from "./editor/MissionEditorPanel";
-import { Building2, ClipboardList, Cpu, Navigation, Trash2, X } from "lucide-react";
+import { Building2, ClipboardList, Cpu, Keyboard, Navigation, Trash2, X } from "lucide-react";
 
 export interface DeveloperEditorModalProps {
 	activeHouseId: string;
@@ -26,7 +27,22 @@ export const DeveloperEditorModal: React.FC<DeveloperEditorModalProps> = ({
 	onClose,
 }) => {
 	const [workspace, setWorkspace] = useState<"house" | "navmesh" | "parts" | "missions">("house");
+	const [activeKeybindGroup, setActiveKeybindGroup] = useState(() => KeybindManager.getActiveGroupId());
 	const summary = DeveloperContentStore.getSummary();
+
+	useEffect(() => {
+		if (workspace === "missions") {
+			KeybindManager.setActiveGroup("mission_editor");
+		} else if (workspace === "parts") {
+			KeybindManager.setActiveGroup("part_editor");
+		} else {
+			KeybindManager.setActiveGroup("house_editor");
+		}
+		setActiveKeybindGroup(KeybindManager.getActiveGroupId());
+		return KeybindManager.subscribe(() => {
+			setActiveKeybindGroup(KeybindManager.getActiveGroupId());
+		});
+	}, [workspace]);
 
 	return (
 		<div
@@ -105,6 +121,13 @@ export const DeveloperEditorModal: React.FC<DeveloperEditorModalProps> = ({
 				</div>
 
 				<div className="flex items-center gap-2">
+					<div
+						className="hidden sm:inline-flex items-center gap-1.5 rounded border border-sky-500/40 bg-sky-950/50 px-2.5 py-1 font-mono text-[10px] text-sky-200"
+						title="Single active keybind group; open Settings [O] -> Keybinds to inspect layers & rebind"
+					>
+						<Keyboard className="h-3 w-3 text-sky-400" />
+						<span>Keybind Group: {activeKeybindGroup}</span>
+					</div>
 					{(summary.houseCount > 0 || summary.partCount > 0 || summary.missionCount > 0) && (
 						<button
 							type="button"

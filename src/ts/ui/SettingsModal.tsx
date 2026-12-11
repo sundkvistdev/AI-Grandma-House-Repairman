@@ -1,9 +1,11 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { ElectricalCatalogTypes } from "../simulation/ElectricalCatalogTypes";
 import { WireColorConventions } from "../simulation/WireColorConventions";
 import { GraphicsSettings } from "../simulation/GraphicsSettings";
 import { GraphicsSettingsTypes } from "../simulation/GraphicsSettingsTypes";
-import { Check, SlidersHorizontal, Sparkles, X } from "lucide-react";
+import { KeybindManager } from "../input/KeybindManager";
+import { KeybindManagerTypes } from "../input/KeybindManagerTypes";
+import { Check, Keyboard, RotateCcw, SlidersHorizontal, Sparkles, X } from "lucide-react";
 
 export interface SettingsModalProps {
 	wireColorConvention: ElectricalCatalogTypes.WireColorConventionId;
@@ -20,8 +22,54 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 	onChangeGraphicsSettings,
 	onClose,
 }) => {
-	const [tab, setTab] = useState<"wiring" | "graphics">("wiring");
+	const [tab, setTab] = useState<"wiring" | "graphics" | "keybinds">("wiring");
+	const [previewGroupId, setPreviewGroupId] = useState<KeybindManagerTypes.KeybindGroupId>("gameplay");
+	const [listeningBindingId, setListeningBindingId] = useState<string | null>(null);
+	const [, setKbVersion] = useState(0);
+
+	useEffect(() => {
+		return KeybindManager.subscribe(() => setKbVersion((v) => v + 1));
+	}, []);
+
+	useEffect(() => {
+		if (!listeningBindingId) return;
+		const onCapture = (e: KeyboardEvent) => {
+			if (
+				e.code === "ShiftLeft" ||
+				e.code === "ShiftRight" ||
+				e.code === "ControlLeft" ||
+				e.code === "ControlRight" ||
+				e.code === "AltLeft" ||
+				e.code === "AltRight" ||
+				e.code === "MetaLeft" ||
+				e.code === "MetaRight"
+			) {
+				return;
+			}
+			e.preventDefault();
+			e.stopImmediatePropagation();
+			if (e.code === "Escape") {
+				setListeningBindingId(null);
+				return;
+			}
+			KeybindManager.rebindAction(listeningBindingId, e.code, {
+				shift: e.shiftKey,
+				ctrl: e.ctrlKey || e.metaKey,
+				alt: e.altKey,
+			});
+			setListeningBindingId(null);
+		};
+		window.addEventListener("keydown", onCapture, true);
+		return () => window.removeEventListener("keydown", onCapture, true);
+	}, [listeningBindingId]);
+
 	const presets = WireColorConventions.getPresets();
+	const groups = KeybindManager.getGroups();
+	const allLayers = KeybindManager.getLayers();
+	const selectedGroup = KeybindManager.getGroup(previewGroupId);
+	const groupLayers = allLayers
+		.filter((l) => selectedGroup.layerIds.includes(l.id) || l.groupIds.includes(previewGroupId))
+		.sort((a, b) => b.priority - a.priority);
 
 	return (
 		<div
@@ -30,16 +78,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 			aria-modal="true"
 			aria-label="Workshop & Graphics Settings"
 		>
-			<div className="w-full max-w-2xl rounded-xl border border-stone-700 bg-[#151a22] text-stone-100 shadow-2xl">
+			<div className="w-full max-w-3xl rounded-xl border border-stone-700 bg-[#151a22] text-stone-100 shadow-2xl">
 				<div className="flex items-center justify-between border-b border-stone-700 px-5 py-3.5">
 					<div className="flex items-center gap-2.5">
 						<SlidersHorizontal className="h-5 w-5 text-amber-400" />
 						<div>
 							<h2 className="text-base font-bold tracking-tight text-stone-100">
-								Workshop, Lighting &amp; Performance Settings
+								Workshop, Keybinds &amp; Performance Settings
 							</h2>
 							<p className="text-xs text-stone-400">
-								Configure conductor color codes, subtle bloom, light flares, and rendering performance.
+								Configure conductor color codes, layered keybind groups, bloom, and rendering quality.
 							</p>
 						</div>
 					</div>
@@ -53,7 +101,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 					</button>
 				</div>
 
-				<div className="flex gap-2 border-b border-stone-800 px-5 py-2.5">
+				<div className="flex flex-wrap gap-2 border-b border-stone-800 px-5 py-2.5">
 					<button
 						type="button"
 						data-testid="settings-tab-wiring"
@@ -64,7 +112,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 								: "bg-stone-800/80 text-stone-300 hover:bg-stone-700"
 						}`}
 					>
-						Wiring &amp; Controls
+						Wiring &amp; Colors
 					</button>
 					<button
 						type="button"
@@ -78,6 +126,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 					>
 						<Sparkles className="h-3.5 w-3.5" />
 						<span>Lighting, Bloom &amp; Performance</span>
+					</button>
+					<button
+						type="button"
+						data-testid="settings-tab-keybinds"
+						onClick={() => setTab("keybinds")}
+						className={`inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+							tab === "keybinds"
+								? "bg-amber-500 text-stone-950"
+								: "bg-stone-800/80 text-stone-300 hover:bg-stone-700"
+						}`}
+					>
+						<Keyboard className="h-3.5 w-3.5" />
+						<span>Keybinds (Groups &amp; Layers)</span>
 					</button>
 				</div>
 
@@ -157,20 +218,159 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
 							<div className="rounded-xl border border-stone-700/80 bg-[#10141b] p-3.5">
 								<h3 className="text-xs font-bold uppercase tracking-wider text-stone-400">
-									Controls Reference
+									Quick Controls Summary
 								</h3>
 								<div className="mt-2 grid grid-cols-2 gap-x-6 gap-y-1 text-xs text-stone-300">
 									<div><span className="font-mono text-amber-300">WASD</span> — Move through house</div>
 									<div><span className="font-mono text-amber-300">Hold Alt</span> — Unlock cursor temporarily</div>
 									<div><span className="font-mono text-amber-300">Q / E</span> — Cycle inventory item</div>
 									<div><span className="font-mono text-amber-300">Scroll / 1-6</span> — Cycle tools</div>
-									<div><span className="font-mono text-amber-300">F</span> — Toggle incandescent headlamp</div>
-									<div><span className="font-mono text-amber-300">T</span> — Toggle Dim Day / 3 AM Night</div>
-									<div><span className="font-mono text-amber-300">B / F10</span> — Shop / Developer Editor</div>
-									<div><span className="font-mono text-amber-300">Tab / O</span> — Tasks / Settings</div>
+									<div><span className="font-mono text-amber-300">F / T</span> — Headlamp / Day-Night</div>
+									<div><span className="font-mono text-amber-300">B / F10 / O</span> — Shop / Dev Studio / Settings</div>
 								</div>
 							</div>
 						</>
+					) : tab === "keybinds" ? (
+						<div className="space-y-4">
+							<div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-500/35 bg-sky-950/25 p-3">
+								<div>
+									<div className="text-xs font-bold text-sky-200">
+										Single Active Group · Priority-Ordered Multi-Layer Stack
+									</div>
+									<p className="text-[11px] text-stone-400">
+										Only ONE keybind group runs at a time ({selectedGroup.label}). Inside each group, multiple layers can be active simultaneously—higher priority numbers always precede lower ones.
+									</p>
+								</div>
+								<button
+									type="button"
+									data-testid="btn-reset-keybinds"
+									onClick={() => KeybindManager.resetAllDefaults()}
+									className="inline-flex items-center gap-1 rounded border border-rose-500/50 bg-rose-950/60 px-2.5 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-900"
+								>
+									<RotateCcw className="h-3 w-3" />
+									<span>Reset All Defaults</span>
+								</button>
+							</div>
+
+							<div>
+								<div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-stone-400">
+									Inspect Group (Exclusive Contexts)
+								</div>
+								<div className="flex flex-wrap gap-1.5">
+									{groups.map((grp) => {
+										const isSelected = grp.id === previewGroupId;
+										const isRuntimeActive = grp.id === KeybindManager.getActiveGroupId();
+										return (
+											<button
+												key={grp.id}
+												type="button"
+												data-keybind-group={grp.id}
+												onClick={() => setPreviewGroupId(grp.id)}
+												className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+													isSelected
+														? "border-amber-400 bg-amber-500 text-stone-950"
+														: "border-stone-700 bg-[#10141b] text-stone-300 hover:border-stone-500"
+												}`}
+											>
+												<span>{grp.label}</span>
+												{isRuntimeActive && (
+													<span className="ml-1.5 rounded bg-emerald-950/80 px-1 py-0.5 font-mono text-[9px] text-emerald-300">
+														LIVE
+													</span>
+												)}
+											</button>
+										);
+									})}
+								</div>
+							</div>
+
+							<div className="space-y-3">
+								{groupLayers.map((layer) => {
+									const enabled = KeybindManager.isLayerEnabled(layer.id);
+									return (
+										<div
+											key={layer.id}
+											data-keybind-layer={layer.id}
+											className={`rounded-xl border p-3 transition-colors ${
+												enabled
+													? "border-stone-700 bg-[#10141b]"
+													: "border-stone-800/70 bg-[#0b0e14] opacity-65"
+											}`}
+										>
+											<div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-800 pb-2">
+												<div>
+													<div className="flex items-center gap-2">
+														<span className="rounded bg-sky-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-sky-300">
+															Priority {layer.priority}
+														</span>
+														<span className="text-xs font-bold text-stone-100">
+															{layer.label}
+														</span>
+														<span className="font-mono text-[10px] text-stone-500">
+															({layer.id})
+														</span>
+													</div>
+													<p className="mt-0.5 text-[11px] text-stone-400">
+														{layer.description}
+													</p>
+												</div>
+												<label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-stone-300">
+													<input
+														type="checkbox"
+														data-testid={`toggle-layer-${layer.id}`}
+														checked={enabled}
+														disabled={!layer.toggleable}
+														onChange={(e) => KeybindManager.setLayerEnabled(layer.id, e.target.checked)}
+														className="h-3.5 w-3.5 accent-amber-500"
+													/>
+													<span>{layer.toggleable ? (enabled ? "Active" : "Disabled") : "Locked On"}</span>
+												</label>
+											</div>
+
+											<div className="mt-2 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+												{layer.bindings.map((b) => {
+													const isListening = listeningBindingId === b.id;
+													return (
+														<div
+															key={b.id}
+															className="flex items-center justify-between gap-2 rounded border border-stone-800 bg-[#0a0d12] px-2.5 py-1.5 text-xs"
+														>
+															<span className="truncate text-stone-200">{b.label}</span>
+															<div className="flex shrink-0 items-center gap-1">
+																<button
+																	type="button"
+																	data-rebind-id={b.id}
+																	onClick={() =>
+																		setListeningBindingId((prev) =>
+																			prev === b.id ? null : b.id,
+																		)
+																	}
+																	className={`min-w-[74px] rounded border px-2 py-0.5 font-mono text-[11px] font-bold ${
+																		isListening
+																			? "border-amber-400 bg-amber-500 text-stone-950 animate-pulse"
+																			: "border-stone-700 bg-stone-900 text-amber-300 hover:border-amber-500/60"
+																	}`}
+																>
+																	{isListening ? "Press Key..." : KeybindManager.formatBinding(b)}
+																</button>
+																<button
+																	type="button"
+																	onClick={() => KeybindManager.resetBinding(b.id)}
+																	title="Reset this shortcut"
+																	className="rounded border border-stone-800 bg-stone-900 p-1 text-stone-400 hover:text-stone-200"
+																>
+																	<RotateCcw className="h-3 w-3" />
+																</button>
+															</div>
+														</div>
+													);
+												})}
+											</div>
+										</div>
+									);
+								})}
+							</div>
+						</div>
 					) : (
 						<div className="space-y-4">
 							<div>

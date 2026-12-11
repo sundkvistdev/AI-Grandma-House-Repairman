@@ -17,6 +17,7 @@ import { FixtureMeshes, FixtureVisualHandle } from "./FixtureMeshes";
 import { GrandmaActor, GrandmaActorHandle } from "./GrandmaActor";
 import { SparkPool } from "./SparkPool";
 import { PartSubpartEngine } from "./PartSubpartEngine";
+import { KeybindManager } from "../input/KeybindManager";
 
 export interface CrosshairTargetInfo {
 	label: string;
@@ -863,7 +864,15 @@ export class HouseViewport {
 	private onKeyDown = (e: KeyboardEvent): void => {
 		this.keysPressed.add(e.code);
 
-		if (e.code === "AltLeft" || e.code === "AltRight") {
+		if (
+			this.externalState.gameState !== "playing" ||
+			this.externalState.overlayOpen
+		) {
+			return;
+		}
+
+		const match = KeybindManager.resolveEvent(e, { groupId: "gameplay" });
+		if (match?.binding.action === "alt_cursor_unlock" || e.code === "AltLeft" || e.code === "AltRight") {
 			e.preventDefault();
 			if (!this.altHeld) {
 				this.altHeld = true;
@@ -873,18 +882,15 @@ export class HouseViewport {
 			return;
 		}
 
-		if (
-			this.externalState.gameState === "playing" &&
-			!this.externalState.overlayOpen &&
-			!this.externalState.cutsceneActive
-		) {
-			if (e.code === "KeyF") {
+		if (!this.externalState.cutsceneActive && match) {
+			const act = match.binding.action;
+			if (act === "toggle_headlamp") {
 				this.callbacks.onToggleHeadlamp();
-			} else if (e.code === "KeyT") {
+			} else if (act === "toggle_day_night") {
 				this.callbacks.onToggleTimeOfDay();
-			} else if (e.code === "KeyQ") {
+			} else if (act === "inv_prev") {
 				this.callbacks.onCycleInventory(-1);
-			} else if (e.code === "KeyE") {
+			} else if (act === "inv_next") {
 				this.callbacks.onCycleInventory(1);
 			}
 		}
@@ -892,7 +898,8 @@ export class HouseViewport {
 
 	private onKeyUp = (e: KeyboardEvent): void => {
 		this.keysPressed.delete(e.code);
-		if (e.code === "AltLeft" || e.code === "AltRight") {
+		const altBinding = KeybindManager.getPrimaryBindingForAction("alt_cursor_unlock", "gameplay");
+		if (e.code === altBinding?.code || e.code === "AltLeft" || e.code === "AltRight") {
 			if (this.altHeld) {
 				this.altHeld = false;
 				this.callbacks.onAltPointerUnlockChange(false);
@@ -1579,16 +1586,16 @@ export class HouseViewport {
 
 		let forward = 0;
 		let strafe = 0;
-		if (this.keysPressed.has("KeyW")) forward += 1;
-		if (this.keysPressed.has("KeyS")) forward -= 1;
-		if (this.keysPressed.has("KeyD")) strafe += 1;
-		if (this.keysPressed.has("KeyA")) strafe -= 1;
+		if (KeybindManager.isActionHeld("move_forward", this.keysPressed, "gameplay")) forward += 1;
+		if (KeybindManager.isActionHeld("move_back", this.keysPressed, "gameplay")) forward -= 1;
+		if (KeybindManager.isActionHeld("move_right", this.keysPressed, "gameplay")) strafe += 1;
+		if (KeybindManager.isActionHeld("move_left", this.keysPressed, "gameplay")) strafe -= 1;
 
 		if (forward !== 0 || strafe !== 0) {
 			const len = Math.hypot(forward, strafe);
 			const fNorm = forward / len;
 			const sNorm = strafe / len;
-			const speed = this.keysPressed.has("ShiftLeft") ? 4.4 : 3.05;
+			const speed = KeybindManager.isActionHeld("sprint", this.keysPressed, "gameplay") ? 4.4 : 3.05;
 
 			const sinY = Math.sin(this.yaw);
 			const cosY = Math.cos(this.yaw);

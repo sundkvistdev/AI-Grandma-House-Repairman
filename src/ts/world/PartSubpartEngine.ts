@@ -74,8 +74,17 @@ export const PartSubpartEngine = {
 			return handles;
 		}
 
-		const buildNode = (node: PartCatalogLoaderTypes.PartSubpartNode, parent: THREE.Object3D) => {
+		const buildNode = (
+			node: PartCatalogLoaderTypes.PartSubpartNode,
+			parent: THREE.Object3D,
+			pathIndices: number[],
+		) => {
+			const subPath = pathIndices.join(".");
 			const nodeGroup = new THREE.Group();
+			nodeGroup.userData.partSubPath = subPath;
+			if (pathIndices.length === 1) {
+				nodeGroup.userData.partSubIndex = pathIndices[0];
+			}
 			if (node.pos) {
 				nodeGroup.position.set(node.pos[0], node.pos[1], node.pos[2]);
 			}
@@ -91,6 +100,13 @@ export const PartSubpartEngine = {
 			targetParent.add(nodeGroup);
 
 			const args = node.templateArgs ?? {};
+			const tagSubMesh = (m: THREE.Mesh) => {
+				m.userData.partSubPath = subPath;
+				if (pathIndices.length === 1) {
+					m.userData.partSubIndex = pathIndices[0];
+				}
+				collectMeshes.push(m);
+			};
 
 			if (node.template === "rocker_switch") {
 				const size = args.size ?? [0.056, 0.068, 0.022];
@@ -107,11 +123,11 @@ export const PartSubpartEngine = {
 				);
 				bezel.position.z = -size[2] * 0.28;
 				nodeGroup.add(bezel);
-				collectMeshes.push(bezel);
+				tagSubMesh(bezel);
 
 				const paddle = new THREE.Mesh(new THREE.BoxGeometry(size[0], size[1], size[2]), mat);
 				nodeGroup.add(paddle);
-				collectMeshes.push(paddle);
+				tagSubMesh(paddle);
 
 				handles.push({
 					kind: "rocker_switch",
@@ -130,7 +146,7 @@ export const PartSubpartEngine = {
 				);
 				bezel.rotation.x = Math.PI / 2;
 				nodeGroup.add(bezel);
-				collectMeshes.push(bezel);
+				tagSubMesh(bezel);
 
 				const offCol = new THREE.Color(args.offColor ?? "#3a221d");
 				const onCol = new THREE.Color(args.onColor ?? "#ff5924");
@@ -148,7 +164,7 @@ export const PartSubpartEngine = {
 				lens.rotation.x = Math.PI / 2;
 				lens.position.z = 0.003;
 				nodeGroup.add(lens);
-				collectMeshes.push(lens);
+				tagSubMesh(lens);
 
 				handles.push({
 					kind: "indicator_bulb",
@@ -169,13 +185,13 @@ export const PartSubpartEngine = {
 				);
 				const panel = new THREE.Mesh(new THREE.BoxGeometry(size[0], size[1], size[2]), mat);
 				nodeGroup.add(panel);
-				collectMeshes.push(panel);
+				tagSubMesh(panel);
 			} else if (node.template === "terminal_block") {
 				const mat = resolveColorMaterial(args.color ?? args.material ?? "#1c2028", palette, 0.6, 0.05);
 				const size = args.size ?? [0.06, 0.026, 0.022];
 				const block = new THREE.Mesh(new THREE.BoxGeometry(size[0], size[1], size[2]), mat);
 				nodeGroup.add(block);
-				collectMeshes.push(block);
+				tagSubMesh(block);
 			} else if (node.template === "light_source") {
 				const lightType: PartCatalogLoaderTypes.LightEmitterKind =
 					(args.lightType as PartCatalogLoaderTypes.LightEmitterKind) ?? "point";
@@ -223,6 +239,21 @@ export const PartSubpartEngine = {
 					nodeGroup.add(light);
 				}
 
+				// Tiny pickable handle mesh for Part Studio (invisible in gameplay since light radius pick is unneeded)
+				const proxyBulb = new THREE.Mesh(
+					new THREE.SphereGeometry(0.018, 10, 8),
+					new THREE.MeshBasicMaterial({
+						color: baseColor,
+						wireframe: true,
+						transparent: true,
+						opacity: 0.45,
+					}),
+				);
+				proxyBulb.userData.isEditorOnlyProxy = true;
+				proxyBulb.visible = false;
+				nodeGroup.add(proxyBulb);
+				tagSubMesh(proxyBulb);
+
 				let flareSprite: THREE.Sprite | null = null;
 				if (flareEnabledRequested) {
 					const flareMat = new THREE.SpriteMaterial({
@@ -260,15 +291,15 @@ export const PartSubpartEngine = {
 			}
 
 			if (node.children && node.children.length > 0) {
-				for (const child of node.children) {
-					buildNode(child, nodeGroup);
-				}
+				node.children.forEach((child, cIdx) => {
+					buildNode(child, nodeGroup, [...pathIndices, cIdx]);
+				});
 			}
 		};
 
-		for (const rootNode of subparts) {
-			buildNode(rootNode, rootGroup);
-		}
+		subparts.forEach((rootNode, rIdx) => {
+			buildNode(rootNode, rootGroup, [rIdx]);
+		});
 		return handles;
 	},
 

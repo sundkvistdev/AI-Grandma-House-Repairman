@@ -1,9 +1,11 @@
 import { ElectricalCatalogTypes } from "./ElectricalCatalogTypes";
+import { EditorCoreTypes } from "../editor/EditorCoreTypes";
 
 export namespace HouseLoaderTypes {
 	export interface RoomBoundsDef {
 		id: ElectricalCatalogTypes.RoomId;
 		label?: string;
+		layerId?: string;
 		minX: number;
 		maxX: number;
 		minY: number;
@@ -41,6 +43,7 @@ export namespace HouseLoaderTypes {
 		room: ElectricalCatalogTypes.RoomId;
 		kind: "switch" | "lamp" | "outlet" | "appliance";
 		label: string;
+		layerId?: string;
 		hintSubType: string;
 		position: ElectricalCatalogTypes.Vec3;
 		normal: ElectricalCatalogTypes.Vec3;
@@ -111,6 +114,7 @@ export namespace HouseLoaderTypes {
 	export interface HouseBoxElement {
 		id?: string;
 		label?: string;
+		layerId?: string;
 		size: [number, number, number];
 		pos: [number, number, number];
 		rotY?: number;
@@ -123,6 +127,8 @@ export namespace HouseLoaderTypes {
 
 	export interface HouseWindowDef {
 		id?: string;
+		label?: string;
+		layerId?: string;
 		pos: [number, number, number];
 		rotY: number;
 		width?: number;
@@ -145,6 +151,7 @@ export namespace HouseLoaderTypes {
 	export interface HouseColliderDef {
 		id?: string;
 		label?: string;
+		layerId?: string;
 		minX: number;
 		maxX: number;
 		minY: number;
@@ -158,6 +165,7 @@ export namespace HouseLoaderTypes {
 	}
 
 	export interface HouseGeometryDefinition {
+		layers?: EditorCoreTypes.EditorLayerDef[];
 		ceilingsAndFloors: HouseBoxElement[];
 		walls: HouseBoxElement[];
 		windows: HouseWindowDef[];

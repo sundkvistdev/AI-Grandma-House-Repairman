@@ -18,6 +18,8 @@ import { HouseLoader } from "./HouseLoader";
 import { DeveloperContentStore } from "./DeveloperContentStore";
 import { PartSubpartUtils } from "./PartSubpartUtils";
 import { GraphicsSettings } from "./GraphicsSettings";
+import { KeybindManager } from "../input/KeybindManager";
+import { EditorLayerUtils } from "../editor/EditorLayerUtils";
 
 function makeFixture(
 	partial: Partial<ElectricalCatalogTypes.PlacedFixture> & {
@@ -753,6 +755,120 @@ test("GraphicsSettings presets configure bloom, flares, shadows, and clamp safe 
 	assert.equal(high.shadowMapSize, 1024);
 	assert.ok(high.bloomStrength > 0 && high.bloomStrength <= 0.35);
 });
+
+test("KeybindManager enforces single active group, multi-layer priority precedence, and rebinding", () => {
+	KeybindManager.resetAllDefaults();
+
+	// Single active group check
+	KeybindManager.setActiveGroup("house_editor");
+	assert.equal(KeybindManager.getActiveGroupId(), "house_editor");
+	KeybindManager.setActiveGroup("part_editor");
+	assert.equal(KeybindManager.getActiveGroupId(), "part_editor");
+
+	// In part_editor, Space is bound to part_toggle_power; in house_editor it is unbound
+	const fakeSpace = {
+		code: "Space",
+		shiftKey: false,
+		ctrlKey: false,
+		metaKey: false,
+		altKey: false,
+		target: null,
+	} as unknown as KeyboardEvent;
+	assert.equal(KeybindManager.resolveEvent(fakeSpace)?.binding.action, "part_toggle_power");
+	KeybindManager.setActiveGroup("house_editor");
+	assert.equal(KeybindManager.resolveEvent(fakeSpace), null);
+
+	// Priority precedence across simultaneous layers in house_editor:
+	// editor_actions (priority 40) binds KeyS -> mode_scale
+	// When editor_fly_cam (priority 60) is enabled, KeyS -> fly_back MUST precede mode_scale!
+	const fakeS = {
+		code: "KeyS",
+		shiftKey: false,
+		ctrlKey: false,
+		metaKey: false,
+		altKey: false,
+		target: null,
+	} as unknown as KeyboardEvent;
+	KeybindManager.setRuntimeLayerEnabled("editor_fly_cam", false);
+	assert.equal(KeybindManager.resolveEvent(fakeS)?.binding.action, "mode_scale");
+
+	KeybindManager.setRuntimeLayerEnabled("editor_fly_cam", true);
+	const flyRes = KeybindManager.resolveEvent(fakeS);
+	assert.equal(flyRes?.layer.id, "editor_fly_cam");
+	assert.equal(flyRes?.binding.action, "fly_back");
+
+	// Disabling editor_transform_lock (80) yields KeyX back, re-enabling restores priority 80
+	const fakeX = {
+		code: "KeyX",
+		shiftKey: false,
+		ctrlKey: false,
+		metaKey: false,
+		altKey: false,
+		target: null,
+	} as unknown as KeyboardEvent;
+	assert.equal(KeybindManager.resolveEvent(fakeX)?.binding.action, "axis_lock_x");
+	KeybindManager.setLayerEnabled("editor_transform_lock", false);
+	assert.equal(KeybindManager.resolveEvent(fakeX), null);
+	KeybindManager.setLayerEnabled("editor_transform_lock", true);
+	assert.equal(KeybindManager.resolveEvent(fakeX)?.binding.action, "axis_lock_x");
+
+	// Rebind + reset
+	KeybindManager.rebindAction("ed_focus", "KeyH", { shift: true });
+	const fakeShiftH = {
+		code: "KeyH",
+		shiftKey: true,
+		ctrlKey: false,
+		metaKey: false,
+		altKey: false,
+		target: null,
+	} as unknown as KeyboardEvent;
+	assert.equal(KeybindManager.resolveEvent(fakeShiftH)?.binding.action, "focus_selection");
+	KeybindManager.resetAllDefaults();
+	assert.equal(KeybindManager.getPrimaryBindingForAction("focus_selection", "house_editor")?.code, "KeyF");
+	KeybindManager.setActiveGroup("gameplay");
+});
+
+test("EditorLayerUtils handles layer creation, ID renaming migration, deletion, and selection limits", () => {
+	let layers = EditorLayerUtils.ensureHouseLayers(undefined);
+	assert.ok(layers.some((l) => l.id === "structure"));
+
+	const created = EditorLayerUtils.createLayer(layers, "custom_fx", "Custom FX");
+	layers = created.nextLayers;
+	assert.equal(created.created.id, "custom_fx");
+
+	let assignedIds = ["custom_fx", "structure", "custom_fx"];
+	const renamed = EditorLayerUtils.updateLayer(
+		layers,
+		"custom_fx",
+		{ id: "lighting_fx" },
+		(oldId, newId) => {
+			assignedIds = assignedIds.map((id) => (id === oldId ? newId : id));
+		},
+	);
+	assert.equal(renamed.resolvedId, "lighting_fx");
+	layers = renamed.nextLayers;
+	assert.deepEqual(assignedIds, ["lighting_fx", "structure", "lighting_fx"]);
+
+	// Hidden or locked layer prevents selection
+	layers = EditorLayerUtils.updateLayer(layers, "lighting_fx", { visible: false }).nextLayers;
+	assert.equal(EditorLayerUtils.isItemSelectable("lighting_fx", layers, "structure", false), false);
+	layers = EditorLayerUtils.updateLayer(layers, "lighting_fx", { visible: true, locked: true }).nextLayers;
+	assert.equal(EditorLayerUtils.isItemSelectable("lighting_fx", layers, "lighting_fx", true), false);
+	layers = EditorLayerUtils.updateLayer(layers, "lighting_fx", { locked: false }).nextLayers;
+
+	// Limit selection to active layer rejects non-active layer items
+	assert.equal(EditorLayerUtils.isItemSelectable("structure", layers, "lighting_fx", true), false);
+	assert.equal(EditorLayerUtils.isItemSelectable("lighting_fx", layers, "lighting_fx", true), true);
+
+	const deleted = EditorLayerUtils.deleteLayer(layers, "lighting_fx", (oldId, fbId) => {
+		assignedIds = assignedIds.map((id) => (id === oldId ? fbId : id));
+	});
+	layers = deleted.nextLayers;
+	assert.ok(!layers.some((l) => l.id === "lighting_fx"));
+	assert.ok(deleted.fallbackId.length > 0);
+	assert.ok(assignedIds.every((id) => id !== "lighting_fx"));
+});
+
 
 
 

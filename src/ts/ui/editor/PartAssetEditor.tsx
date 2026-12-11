@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { TransformControls } from "three/addons/controls/TransformControls.js";
@@ -10,7 +10,26 @@ import { GraphicsSettings } from "../../simulation/GraphicsSettings";
 import { HouseMaterials, HouseMaterialPalette } from "../../world/HouseMaterials";
 import { FixtureMeshes, FixtureVisualHandle } from "../../world/FixtureMeshes";
 import { PartSubpartUtils } from "../../simulation/PartSubpartUtils";
-import { Copy, Download, Lightbulb, Plus, Save, Trash2 } from "lucide-react";
+import { EditorCoreTypes } from "../../editor/EditorCoreTypes";
+import { EditorLayerUtils } from "../../editor/EditorLayerUtils";
+import { EditorGridHelper, PART_GRID_PRESETS } from "../../editor/EditorGridHelper";
+import { KeybindManager } from "../../input/KeybindManager";
+import { EditorLayerPanel } from "./EditorLayerPanel";
+import { EditorHierarchyItem, EditorHierarchyPanel } from "./EditorHierarchyPanel";
+import { EditorGridCameraBar } from "./EditorGridCameraBar";
+import {
+	Copy,
+	Download,
+	Layers,
+	Lightbulb,
+	ListTree,
+	Move,
+	Plus,
+	RotateCw,
+	Save,
+	Scale,
+	Sliders,
+} from "lucide-react";
 
 export interface PartAssetEditorProps {
 	onPartSaved: (partId: string) => void;
@@ -58,6 +77,11 @@ function loadPartPair(
 	geo: PartCatalogLoaderTypes.FixtureGeometryDefinition;
 } {
 	const reg = ElectricalCatalog.PART_REGISTRY;
+	const normalizeGeo = (g: PartCatalogLoaderTypes.FixtureGeometryDefinition) => ({
+		...structuredClone(g),
+		layers: EditorLayerUtils.ensurePartLayers(g.layers),
+	});
+
 	if (kind === "switch" && reg.switches[id]) {
 		const s = reg.switches[id];
 		return {
@@ -73,7 +97,7 @@ function loadPartPair(
 				terminals: structuredClone(s.terminals),
 				geometryFile: `${s.id}_geometry.json`,
 			},
-			geo: structuredClone(
+			geo: normalizeGeo(
 				reg.switchGeometries[id] ?? {
 					hitboxSize: [0.22, 0.22, 0.14],
 					terminalPostMode: "busbar",
@@ -99,7 +123,7 @@ function loadPartPair(
 				terminals: structuredClone(o.terminals),
 				geometryFile: `${o.id}_geometry.json`,
 			},
-			geo: structuredClone(
+			geo: normalizeGeo(
 				reg.outletGeometries[id] ?? {
 					hitboxSize: [0.22, 0.22, 0.14],
 					terminalPostMode: "busbar",
@@ -127,7 +151,7 @@ function loadPartPair(
 				terminals: structuredClone(a.terminals),
 				geometryFile: `${a.id}_geometry.json`,
 			},
-			geo: structuredClone(
+			geo: normalizeGeo(
 				reg.applianceGeometries[id] ?? {
 					hitboxSize: [0.6, 0.6, 0.26],
 					terminalPostMode: "linear",
@@ -152,7 +176,7 @@ function loadPartPair(
 			terminals: structuredClone(l.terminals),
 			geometryFile: `${l.id}_geometry.json`,
 		},
-		geo: structuredClone(
+		geo: normalizeGeo(
 			reg.lampBaseGeometries[l.id] ?? {
 				hitboxSize: [0.26, 0.26, 0.28],
 				terminalPostMode: "ring",
@@ -164,7 +188,57 @@ function loadPartPair(
 }
 
 function clampN(v: number, fallback = 0): number {
-	return Number.isFinite(v) ? Number(v.toFixed(3)) : fallback;
+	return Number.isFinite(v) ? Number(v.toFixed(4)) : fallback;
+}
+
+function getSubpartByPath(
+	subparts: PartCatalogLoaderTypes.PartSubpartNode[] | undefined,
+	pathStr: string,
+): PartCatalogLoaderTypes.PartSubpartNode | null {
+	if (!subparts || !pathStr) return null;
+	const parts = pathStr.split(".").map((s) => Number(s));
+	let curList: PartCatalogLoaderTypes.PartSubpartNode[] | undefined = subparts;
+	let node: PartCatalogLoaderTypes.PartSubpartNode | undefined;
+	for (const p of parts) {
+		if (!curList || !Number.isInteger(p) || p < 0 || p >= curList.length) return null;
+		node = curList[p];
+		curList = node.children;
+	}
+	return node ?? null;
+}
+
+function mapAllSubparts(
+	subparts: PartCatalogLoaderTypes.PartSubpartNode[] | undefined,
+	fn: (node: PartCatalogLoaderTypes.PartSubpartNode, pathStr: string) => void,
+	prefix = "",
+): void {
+	if (!subparts) return;
+	subparts.forEach((node, idx) => {
+		const pathStr = prefix ? `${prefix}.${idx}` : `${idx}`;
+		fn(node, pathStr);
+		if (node.children) {
+			mapAllSubparts(node.children, fn, pathStr);
+		}
+	});
+}
+
+function getItemLayerId(
+	geo: PartCatalogLoaderTypes.FixtureGeometryDefinition,
+	key: string,
+	layers: EditorCoreTypes.EditorLayerDef[],
+): string {
+	if (key.startsWith("el:")) {
+		const idx = Number(key.slice(3));
+		const el = geo.elements[idx];
+		const fallback = EditorLayerUtils.defaultPartLayerForKind("element", el?.role);
+		return EditorLayerUtils.resolveEffectiveLayerId(el?.layerId, fallback, layers);
+	}
+	if (key.startsWith("sub:")) {
+		const sub = getSubpartByPath(geo.subparts, key.slice(4));
+		const fallback = EditorLayerUtils.defaultPartLayerForKind("subpart", sub?.role);
+		return EditorLayerUtils.resolveEffectiveLayerId(sub?.layerId, fallback, layers);
+	}
+	return layers[0]?.id ?? "housing";
 }
 
 export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved }) => {
@@ -178,14 +252,60 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 	const [meta, setMeta] = useState<PartCatalogLoaderTypes.PartMetadataFile>(initialPair.meta);
 	const [geo, setGeo] = useState<PartCatalogLoaderTypes.FixtureGeometryDefinition>(initialPair.geo);
 
-	const [inspectorTab, setInspectorTab] = useState<"meta" | "elements" | "subparts">("subparts");
-	const [selectedElementIdx, setSelectedElementIdx] = useState<number>(0);
-	const [selectedSubpartIdx, setSelectedSubpartIdx] = useState<number>(0);
+	// Layers & Selection State
+	const layers = useMemo(() => EditorLayerUtils.ensurePartLayers(geo.layers), [geo.layers]);
+	const [activeLayerId, setActiveLayerId] = useState<string>("housing");
+	const [limitSelectionToActiveLayer, setLimitSelectionToActiveLayer] = useState<boolean>(false);
+
+	const initialFirstKey = (initialPair.geo.subparts?.length ?? 0) > 0
+		? "sub:0"
+		: initialPair.geo.elements.length > 0
+			? "el:0"
+			: null;
+	const [primaryKey, setPrimaryKey] = useState<string | null>(initialFirstKey);
+	const [selectedKeys, setSelectedKeys] = useState<string[]>(initialFirstKey ? [initialFirstKey] : []);
+	const [lastClickedKey, setLastClickedKey] = useState<string | null>(initialFirstKey);
+	const [expandedSubPaths, setExpandedSubPaths] = useState<Record<string, boolean>>({});
+	const [selectionMode, setSelectionMode] = useState<EditorCoreTypes.EditorSelectionMode>("click");
+	const [marqueeRect, setMarqueeRect] = useState<{
+		left: number;
+		top: number;
+		width: number;
+		height: number;
+	} | null>(null);
+
+	// Transform, Grid, Camera & Workbench UI State
+	const [inspectorTab, setInspectorTab] = useState<"hierarchy" | "layers" | "inspector" | "meta">("hierarchy");
+	const [gizmoMode, setGizmoMode] = useState<"translate" | "rotate" | "scale">("translate");
+	const [axisConstraint, setAxisConstraint] = useState<EditorCoreTypes.EditorAxisConstraint>("free");
+	const [gridConfig, setGridConfig] = useState<EditorCoreTypes.EditorGridConfig>(() =>
+		EditorGridHelper.createDefaultPartGridConfig(),
+	);
+	const [cameraState, setCameraState] = useState<EditorCoreTypes.EditorCameraState>({
+		mode: "orbit_fixed",
+		fixedOrigin: [0, 0, 0.06],
+		showOriginGizmo: true,
+		flySpeed: 1.4,
+	});
 	const [testVoltageV, setTestVoltageV] = useState<number>(230);
 	const [testSwitchOn, setTestSwitchOn] = useState<boolean>(true);
 	const [testCoverOpen, setTestCoverOpen] = useState<boolean>(false);
-	const [statusMsg, setStatusMsg] = useState<string>("Previewing live modular part + subparts.");
+	const [statusMsg, setStatusMsg] = useState<string>(
+		"Click or Box-Select any element or subpart. Gizmo axis lock & drag supported.",
+	);
+	const [hoveredHudInfo, setHoveredHudInfo] = useState<string>("Hover part mesh or pick in Hierarchy");
+	const [liveTransformReadout, setLiveTransformReadout] = useState<{
+		pos: [number, number, number];
+		rotDeg: [number, number, number];
+		activeAxis: string | null;
+		dragging: boolean;
+	} | null>(null);
 	const [exportJson, setExportJson] = useState<string | null>(null);
+
+	const [keybindSummary, setKeybindSummary] = useState<{ group: string; layers: string[] }>(() => ({
+		group: KeybindManager.getActiveGroupId(),
+		layers: KeybindManager.getActiveLayersSorted().map((l) => `${l.id}(${l.priority})`),
+	}));
 
 	const hostRef = useRef<HTMLDivElement | null>(null);
 	const threeRef = useRef<{
@@ -196,11 +316,99 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 		transform: TransformControls;
 		palette: HouseMaterialPalette;
 		partRoot: THREE.Group;
+		selectionGroup: THREE.Group;
+		gridGroup: THREE.Group;
+		pivotGizmo: THREE.Group;
+		objectMap: Map<string, THREE.Object3D>;
 		handle: FixtureVisualHandle | null;
 	} | null>(null);
 
-	const inspectorTabRef = useRef(inspectorTab);
-	inspectorTabRef.current = inspectorTab;
+	const isTransformingRef = useRef<boolean>(false);
+	const dragSnapshotRef = useRef<{
+		startPos: THREE.Vector3;
+		siblingStarts: Map<string, THREE.Vector3>;
+	} | null>(null);
+	const geoRef = useRef(geo);
+	geoRef.current = geo;
+	const layersRef = useRef(layers);
+	layersRef.current = layers;
+	const activeLayerIdRef = useRef(activeLayerId);
+	activeLayerIdRef.current = activeLayerId;
+	const limitLayerRef = useRef(limitSelectionToActiveLayer);
+	limitLayerRef.current = limitSelectionToActiveLayer;
+	const primaryKeyRef = useRef(primaryKey);
+	primaryKeyRef.current = primaryKey;
+	const selectedKeysRef = useRef(selectedKeys);
+	selectedKeysRef.current = selectedKeys;
+	const selectionModeRef = useRef(selectionMode);
+	selectionModeRef.current = selectionMode;
+	const cameraStateRef = useRef(cameraState);
+	cameraStateRef.current = cameraState;
+	const flyKeysRef = useRef<Set<string>>(new Set());
+
+	// Sync KeybindManager group & fly layer
+	useEffect(() => {
+		KeybindManager.setActiveGroup("part_editor");
+		const refresh = () => {
+			setKeybindSummary({
+				group: KeybindManager.getActiveGroupId(),
+				layers: KeybindManager.getActiveLayersSorted().map((l) => `${l.id}(${l.priority})`),
+			});
+		};
+		refresh();
+		return KeybindManager.subscribe(refresh);
+	}, []);
+
+	useEffect(() => {
+		KeybindManager.setRuntimeLayerEnabled("editor_fly_cam", cameraState.mode === "fly_wasd");
+		return () => {
+			KeybindManager.clearRuntimeLayerOverride("editor_fly_cam");
+		};
+	}, [cameraState.mode]);
+
+	// Build Hierarchy items (Layers -> Elements + Nested Subparts)
+	const hierarchyItems = useMemo<EditorHierarchyItem[]>(() => {
+		const out: EditorHierarchyItem[] = [];
+		geo.elements.forEach((el, idx) => {
+			const key = `el:${idx}`;
+			out.push({
+				key,
+				label: el.label ?? el.id ?? `${el.shape} (${el.role}) #${idx + 1}`,
+				typeLabel: el.shape,
+				layerId: getItemLayerId(geo, key, layers),
+				depth: 0,
+			});
+		});
+
+		const pushSub = (node: PartCatalogLoaderTypes.PartSubpartNode, pathStr: string, depth: number) => {
+			const key = `sub:${pathStr}`;
+			const hasChildren = Boolean(node.children && node.children.length > 0);
+			const isExpanded = expandedSubPaths[key] !== false;
+			out.push({
+				key,
+				label: node.label ?? node.id ?? `${node.template} (${node.signalBindingIn ?? node.signalBindingOut ?? "node"})`,
+				typeLabel: node.template,
+				layerId: getItemLayerId(geo, key, layers),
+				depth,
+				hasChildren,
+				isExpanded,
+			});
+			if (hasChildren && isExpanded) {
+				node.children!.forEach((ch, cIdx) => pushSub(ch, `${pathStr}.${cIdx}`, depth + 1));
+			}
+		};
+		(geo.subparts ?? []).forEach((sp, idx) => pushSub(sp, `${idx}`, 0));
+		return out;
+	}, [geo, layers, expandedSubPaths]);
+
+	const itemCountsByLayer = useMemo(() => {
+		const counts: Record<string, number> = {};
+		for (const l of layers) counts[l.id] = 0;
+		for (const it of hierarchyItems) {
+			counts[it.layerId] = (counts[it.layerId] ?? 0) + 1;
+		}
+		return counts;
+	}, [layers, hierarchyItems]);
 
 	const selectPartFromKey = useCallback((key: string) => {
 		const [kindStr, ...rest] = key.split(":");
@@ -210,12 +418,128 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 		setSelectedChoiceKey(key);
 		setMeta(pair.meta);
 		setGeo(pair.geo);
-		setSelectedElementIdx(0);
-		setSelectedSubpartIdx(0);
+		const firstK = (pair.geo.subparts?.length ?? 0) > 0 ? "sub:0" : pair.geo.elements.length > 0 ? "el:0" : null;
+		setPrimaryKey(firstK);
+		setSelectedKeys(firstK ? [firstK] : []);
+		setLastClickedKey(firstK);
 		setStatusMsg(`Loaded part "${pair.meta.name}" (${pair.meta.id}).`);
 	}, []);
 
-	// Initialize Part Studio Viewport
+	// Sync gizmo mode, axis lock & grid snapping
+	useEffect(() => {
+		const t = threeRef.current?.transform;
+		if (!t) return;
+		t.setMode(gizmoMode);
+		t.showX = axisConstraint === "free" || axisConstraint === "X";
+		t.showY = axisConstraint === "free" || axisConstraint === "Y";
+		t.showZ = axisConstraint === "free" || axisConstraint === "Z";
+		if (gridConfig.snapEnabled) {
+			t.setTranslationSnap(gridConfig.spacing);
+			t.setRotationSnap(THREE.MathUtils.degToRad(gridConfig.rotationSnapDeg));
+			t.setScaleSnap(gridConfig.scaleSnap);
+		} else {
+			t.setTranslationSnap(null);
+			t.setRotationSnap(null);
+			t.setScaleSnap(null);
+		}
+	}, [gizmoMode, axisConstraint, gridConfig]);
+
+	// Rebuild studio grid
+	useEffect(() => {
+		const ctx = threeRef.current;
+		if (!ctx) return;
+		while (ctx.gridGroup.children.length > 0) {
+			ctx.gridGroup.remove(ctx.gridGroup.children[0]);
+		}
+		ctx.gridGroup.add(EditorGridHelper.buildGridObject(gridConfig, -0.35));
+	}, [gridConfig]);
+
+	// Sync camera navigation mode & Fixed Orbit Origin
+	useEffect(() => {
+		const ctx = threeRef.current;
+		if (!ctx) return;
+		ctx.pivotGizmo.visible = cameraState.showOriginGizmo;
+		ctx.pivotGizmo.position.set(
+			cameraState.fixedOrigin[0],
+			cameraState.fixedOrigin[1],
+			cameraState.fixedOrigin[2],
+		);
+		if (cameraState.mode === "orbit_fixed") {
+			ctx.orbit.enablePan = false;
+			ctx.orbit.target.set(
+				cameraState.fixedOrigin[0],
+				cameraState.fixedOrigin[1],
+				cameraState.fixedOrigin[2],
+			);
+			ctx.orbit.update();
+		} else if (cameraState.mode === "orbit_target") {
+			ctx.orbit.enablePan = true;
+			ctx.orbit.update();
+		}
+	}, [cameraState]);
+
+	// Commit transforms back to geo only when drag ends
+	const commitTransformedPartObjects = useCallback(() => {
+		const ctx = threeRef.current;
+		if (!ctx) return;
+		const keysToCommit = new Set<string>(selectedKeysRef.current);
+		if (primaryKeyRef.current) keysToCommit.add(primaryKeyRef.current);
+
+		setGeo((prev) => {
+			const next = structuredClone(prev);
+			for (const k of keysToCommit) {
+				const obj = ctx.objectMap.get(k);
+				if (!obj) continue;
+				const p: [number, number, number] = [
+					clampN(obj.position.x),
+					clampN(obj.position.y),
+					clampN(obj.position.z),
+				];
+				const r: [number, number, number] = [
+					clampN(obj.rotation.x),
+					clampN(obj.rotation.y),
+					clampN(obj.rotation.z),
+				];
+				if (k.startsWith("el:")) {
+					const idx = Number(k.slice(3));
+					const el = next.elements[idx];
+					if (el) {
+						el.pos = p;
+						el.rot = r;
+						if (
+							el.size &&
+							(Math.abs(obj.scale.x - 1) > 1e-3 ||
+								Math.abs(obj.scale.y - 1) > 1e-3 ||
+								Math.abs(obj.scale.z - 1) > 1e-3)
+						) {
+							el.size = [
+								clampN(Math.max(0.004, el.size[0] * obj.scale.x)),
+								clampN(Math.max(0.004, el.size[1] * obj.scale.y)),
+								clampN(Math.max(0.004, el.size[2] * obj.scale.z)),
+							];
+							obj.scale.set(1, 1, 1);
+						}
+					}
+				} else if (k.startsWith("sub:")) {
+					const sub = getSubpartByPath(next.subparts, k.slice(4));
+					if (sub) {
+						sub.pos = p;
+						sub.rot = r;
+						if (
+							Math.abs(obj.scale.x - 1) > 1e-3 ||
+							Math.abs(obj.scale.y - 1) > 1e-3 ||
+							Math.abs(obj.scale.z - 1) > 1e-3
+						) {
+							sub.scale = [clampN(obj.scale.x, 1), clampN(obj.scale.y, 1), clampN(obj.scale.z, 1)];
+						}
+					}
+				}
+			}
+			return next;
+		});
+	}, []);
+
+	// Initialize Part Studio Viewport ONCE
 	useEffect(() => {
 		const host = hostRef.current;
 		if (!host) return;
@@ -231,40 +555,39 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 		const scene = new THREE.Scene();
 		scene.background = new THREE.Color(0x0c1118);
 
-		const camera = new THREE.PerspectiveCamera(45, w / h, 0.02, 40);
+		const camera = new THREE.PerspectiveCamera(45, w / h, 0.01, 40);
 		camera.position.set(0.45, 0.35, 0.72);
 
 		const orbit = new OrbitControls(camera, renderer.domElement);
 		orbit.enableDamping = true;
-		orbit.target.set(0, 0, 0.08);
+		orbit.enablePan = false;
+		orbit.target.set(0, 0, 0.06);
 		orbit.update();
 
 		const transform = new TransformControls(camera, renderer.domElement);
-		transform.setSize(0.65);
+		transform.setSize(0.75);
 		scene.add(transform.getHelper());
 
 		const hemi = new THREE.HemisphereLight(0xcbe0ff, 0x26211c, 0.85);
 		scene.add(hemi);
-		const key = new THREE.DirectionalLight(0xfff4df, 1.15);
-		key.position.set(2.5, 3.5, 3.0);
-		scene.add(key);
+		const keyLight = new THREE.DirectionalLight(0xfff4df, 1.15);
+		keyLight.position.set(2.5, 3.5, 3.0);
+		scene.add(keyLight);
 
-		// Studio turntable backing wall disc
 		const wallBack = new THREE.Mesh(
 			new THREE.BoxGeometry(1.1, 1.1, 0.04),
-			new THREE.MeshStandardMaterial({ color: 0x242a34, roughness: 0.85 }),
+			new THREE.MeshStandardMaterial({ color: 0x202630, roughness: 0.85 }),
 		);
 		wallBack.position.set(0, 0, -0.025);
 		wallBack.receiveShadow = true;
 		scene.add(wallBack);
 
-		const grid = new THREE.GridHelper(2, 16, 0x3b4859, 0x1d2530);
-		grid.position.y = -0.45;
-		scene.add(grid);
-
-		const palette = HouseMaterials.create(renderer, false);
+		const gridGroup = new THREE.Group();
+		const pivotGizmo = EditorGridHelper.createPivotGizmo(0.08);
+		pivotGizmo.position.set(0, 0, 0.06);
 		const partRoot = new THREE.Group();
-		scene.add(partRoot);
+		const selectionGroup = new THREE.Group();
+		scene.add(gridGroup, pivotGizmo, partRoot, selectionGroup);
 
 		const state = {
 			renderer,
@@ -272,35 +595,281 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 			camera,
 			orbit,
 			transform,
-			palette,
+			palette: HouseMaterials.create(renderer, false),
 			partRoot,
+			selectionGroup,
+			gridGroup,
+			pivotGizmo,
+			objectMap: new Map<string, THREE.Object3D>(),
 			handle: null as FixtureVisualHandle | null,
 		};
 		threeRef.current = state;
 
 		transform.addEventListener("dragging-changed", (ev) => {
-			orbit.enabled = !ev.value;
+			const dragging = Boolean(ev.value);
+			isTransformingRef.current = dragging;
+			if (dragging) {
+				orbit.enabled = false;
+				const attached = transform.object;
+				if (attached) {
+					const siblingStarts = new Map<string, THREE.Vector3>();
+					for (const k of selectedKeysRef.current) {
+						const sib = state.objectMap.get(k);
+						if (sib && sib !== attached) {
+							siblingStarts.set(k, sib.position.clone());
+						}
+					}
+					dragSnapshotRef.current = {
+						startPos: attached.position.clone(),
+						siblingStarts,
+					};
+				}
+			} else {
+				if (cameraStateRef.current.mode !== "fly_wasd") {
+					orbit.enabled = true;
+				}
+				commitTransformedPartObjects();
+				dragSnapshotRef.current = null;
+				setLiveTransformReadout((p) => (p ? { ...p, dragging: false } : null));
+			}
 		});
 
 		transform.addEventListener("objectChange", () => {
 			const attached = transform.object;
 			if (!attached) return;
-			const elIdx = attached.userData.partElIndex as number | undefined;
-			if (elIdx !== undefined) {
-				setGeo((prev) => {
-					const next = structuredClone(prev);
-					const el = next.elements[elIdx];
-					if (el) {
-						el.pos = [
-							clampN(attached.position.x),
-							clampN(attached.position.y),
-							clampN(attached.position.z),
-						];
+			const snap = dragSnapshotRef.current;
+			if (snap && transform.getMode() === "translate") {
+				const delta = attached.position.clone().sub(snap.startPos);
+				for (const [sibK, origPos] of snap.siblingStarts) {
+					const sibObj = state.objectMap.get(sibK);
+					if (sibObj) {
+						sibObj.position.copy(origPos).add(delta);
 					}
-					return next;
+				}
+			}
+			setLiveTransformReadout({
+				pos: [clampN(attached.position.x), clampN(attached.position.y), clampN(attached.position.z)],
+				rotDeg: [
+					Math.round(THREE.MathUtils.radToDeg(attached.rotation.x)),
+					Math.round(THREE.MathUtils.radToDeg(attached.rotation.y)),
+					Math.round(THREE.MathUtils.radToDeg(attached.rotation.z)),
+				],
+				activeAxis: transform.axis,
+				dragging: true,
+			});
+		});
+
+		const raycaster = new THREE.Raycaster();
+		const pointer = new THREE.Vector2();
+		let downX = 0;
+		let downY = 0;
+		let marqueeDragging = false;
+		let flyRmbLooking = false;
+		let lastFlyX = 0;
+		let lastFlyY = 0;
+
+		const resolvePartPick = (hits: THREE.Intersection[]): { key: string; layerId: string } | null => {
+			for (const h of hits) {
+				let cur: THREE.Object3D | null = h.object;
+				while (cur && cur.userData.partSubPath === undefined && cur.userData.partElIndex === undefined) {
+					cur = cur.parent;
+				}
+				if (!cur || !cur.visible) continue;
+				const key =
+					cur.userData.partSubPath !== undefined
+						? `sub:${cur.userData.partSubPath as string}`
+						: `el:${cur.userData.partElIndex as number}`;
+				const layerId = getItemLayerId(geoRef.current, key, layersRef.current);
+				if (
+					!EditorLayerUtils.isItemSelectable(
+						layerId,
+						layersRef.current,
+						activeLayerIdRef.current,
+						limitLayerRef.current,
+					)
+				) {
+					continue;
+				}
+				return { key, layerId };
+			}
+			return null;
+		};
+
+		const onPointerDown = (e: PointerEvent) => {
+			downX = e.clientX;
+			downY = e.clientY;
+
+			if (transform.axis !== null || isTransformingRef.current) {
+				orbit.enabled = false;
+				try {
+					renderer.domElement.setPointerCapture(e.pointerId);
+				} catch {
+					// Ignore
+				}
+				return;
+			}
+
+			if (cameraStateRef.current.mode === "fly_wasd" && e.button === 2) {
+				flyRmbLooking = true;
+				lastFlyX = e.clientX;
+				lastFlyY = e.clientY;
+				return;
+			}
+
+			if (selectionModeRef.current === "marquee" && e.button === 0) {
+				marqueeDragging = true;
+				orbit.enabled = false;
+				const rect = renderer.domElement.getBoundingClientRect();
+				setMarqueeRect({
+					left: Math.max(0, downX - rect.left),
+					top: Math.max(0, downY - rect.top),
+					width: 0,
+					height: 0,
 				});
 			}
-		});
+		};
+
+		const onPointerMove = (e: PointerEvent) => {
+			if (flyRmbLooking) {
+				const dx = e.clientX - lastFlyX;
+				const dy = e.clientY - lastFlyY;
+				lastFlyX = e.clientX;
+				lastFlyY = e.clientY;
+				const euler = new THREE.Euler(0, 0, 0, "YXZ").setFromQuaternion(camera.quaternion);
+				euler.y -= dx * 0.0045;
+				euler.x = THREE.MathUtils.clamp(euler.x - dy * 0.0045, -1.45, 1.45);
+				camera.quaternion.setFromEuler(euler);
+				return;
+			}
+
+			if (marqueeDragging) {
+				const rect = renderer.domElement.getBoundingClientRect();
+				const x1 = Math.max(0, Math.min(rect.width, downX - rect.left));
+				const y1 = Math.max(0, Math.min(rect.height, downY - rect.top));
+				const x2 = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
+				const y2 = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+				setMarqueeRect({
+					left: Math.min(x1, x2),
+					top: Math.min(y1, y2),
+					width: Math.abs(x2 - x1),
+					height: Math.abs(y2 - y1),
+				});
+				return;
+			}
+
+			if (isTransformingRef.current) return;
+			if (transform.axis !== null) {
+				setHoveredHudInfo(`Gizmo Axis Locked: ${transform.axis}`);
+				return;
+			}
+
+			const rect = renderer.domElement.getBoundingClientRect();
+			pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+			pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+			raycaster.setFromCamera(pointer, camera);
+			const hits = raycaster.intersectObjects(state.partRoot.children, true);
+			const picked = resolvePartPick(hits);
+			setHoveredHudInfo(
+				picked ? `Hover: ${picked.key} · Layer [${picked.layerId}]` : "Hover: Studio Backdrop",
+			);
+		};
+
+		const onPointerUp = (e: PointerEvent) => {
+			if (renderer.domElement.hasPointerCapture?.(e.pointerId)) {
+				try {
+					renderer.domElement.releasePointerCapture(e.pointerId);
+				} catch {
+					// Ignore
+				}
+			}
+
+			if (flyRmbLooking && e.button === 2) {
+				flyRmbLooking = false;
+				return;
+			}
+
+			if (marqueeDragging) {
+				marqueeDragging = false;
+				if (cameraStateRef.current.mode !== "fly_wasd") {
+					orbit.enabled = true;
+				}
+				const rect = renderer.domElement.getBoundingClientRect();
+				const x1 = Math.min(downX - rect.left, e.clientX - rect.left);
+				const x2 = Math.max(downX - rect.left, e.clientX - rect.left);
+				const y1 = Math.min(downY - rect.top, e.clientY - rect.top);
+				const y2 = Math.max(downY - rect.top, e.clientY - rect.top);
+				setMarqueeRect(null);
+
+				if (Math.hypot(x2 - x1, y2 - y1) > 6) {
+					const matched: string[] = [];
+					for (const [k, obj] of state.objectMap) {
+						if (!obj.visible) continue;
+						const layerId = getItemLayerId(geoRef.current, k, layersRef.current);
+						if (
+							!EditorLayerUtils.isItemSelectable(
+								layerId,
+								layersRef.current,
+								activeLayerIdRef.current,
+								limitLayerRef.current,
+							)
+						) {
+							continue;
+						}
+						const wp = new THREE.Vector3();
+						obj.getWorldPosition(wp);
+						const scr = EditorGridHelper.projectToScreenRect(wp, camera, rect.width, rect.height);
+						if (scr.visible && scr.x >= x1 && scr.x <= x2 && scr.y >= y1 && scr.y <= y2) {
+							matched.push(k);
+						}
+					}
+					if (matched.length > 0) {
+						const finalKeys =
+							e.ctrlKey || e.metaKey || e.shiftKey
+								? Array.from(new Set([...selectedKeysRef.current, ...matched]))
+								: matched;
+						setPrimaryKey(finalKeys[0]);
+						setSelectedKeys(finalKeys);
+						setStatusMsg(`Box-selected ${finalKeys.length} part node(s).`);
+					}
+					return;
+				}
+			}
+
+			if (isTransformingRef.current || transform.axis !== null) return;
+			if (Math.hypot(e.clientX - downX, e.clientY - downY) > 5) return;
+			if (e.button !== 0) return;
+
+			const rect = renderer.domElement.getBoundingClientRect();
+			pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+			pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+			raycaster.setFromCamera(pointer, camera);
+			const hits = raycaster.intersectObjects(state.partRoot.children, true);
+			const picked = resolvePartPick(hits);
+			if (picked) {
+				if (e.ctrlKey || e.metaKey) {
+					const exists = selectedKeysRef.current.includes(picked.key);
+					const nextList = exists
+						? selectedKeysRef.current.filter((x) => x !== picked.key)
+						: [...selectedKeysRef.current, picked.key];
+					setPrimaryKey(picked.key);
+					setSelectedKeys(nextList.length > 0 ? nextList : [picked.key]);
+				} else {
+					setPrimaryKey(picked.key);
+					setSelectedKeys([picked.key]);
+				}
+				setLastClickedKey(picked.key);
+				setStatusMsg(`Selected ${picked.key} (Layer: ${picked.layerId}).`);
+			}
+		};
+
+		const onContextMenu = (e: MouseEvent) => e.preventDefault();
+		const onKeyUpFly = (e: KeyboardEvent) => flyKeysRef.current.delete(e.code);
+
+		renderer.domElement.addEventListener("pointerdown", onPointerDown);
+		window.addEventListener("pointermove", onPointerMove);
+		window.addEventListener("pointerup", onPointerUp);
+		renderer.domElement.addEventListener("contextmenu", onContextMenu);
+		window.addEventListener("keyup", onKeyUpFly);
 
 		const onResize = () => {
 			if (!host) return;
@@ -313,9 +882,37 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 		window.addEventListener("resize", onResize);
 
 		let rafId = 0;
+		let prevMs = performance.now();
 		const tick = () => {
 			rafId = window.requestAnimationFrame(tick);
-			orbit.update();
+			const nowMs = performance.now();
+			const dt = Math.min(0.05, (nowMs - prevMs) / 1000);
+			prevMs = nowMs;
+
+			if (cameraStateRef.current.mode === "fly_wasd" && !isTransformingRef.current) {
+				orbit.enabled = false;
+				const spd = cameraStateRef.current.flySpeed * dt;
+				const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+				const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+				const up = new THREE.Vector3(0, 1, 0);
+				if (KeybindManager.isActionHeld("fly_forward", flyKeysRef.current)) camera.position.addScaledVector(fwd, spd);
+				if (KeybindManager.isActionHeld("fly_back", flyKeysRef.current)) camera.position.addScaledVector(fwd, -spd);
+				if (KeybindManager.isActionHeld("fly_right", flyKeysRef.current)) camera.position.addScaledVector(right, spd);
+				if (KeybindManager.isActionHeld("fly_left", flyKeysRef.current)) camera.position.addScaledVector(right, -spd);
+				if (KeybindManager.isActionHeld("fly_up", flyKeysRef.current)) camera.position.addScaledVector(up, spd);
+				if (KeybindManager.isActionHeld("fly_down", flyKeysRef.current)) camera.position.addScaledVector(up, -spd);
+				orbit.target.copy(camera.position).addScaledVector(fwd, 0.7);
+			} else if (!isTransformingRef.current) {
+				orbit.enabled = true;
+				if (cameraStateRef.current.mode === "orbit_fixed") {
+					orbit.target.set(
+						cameraStateRef.current.fixedOrigin[0],
+						cameraStateRef.current.fixedOrigin[1],
+						cameraStateRef.current.fixedOrigin[2],
+					);
+				}
+				orbit.update();
+			}
 			renderer.render(scene, camera);
 		};
 		tick();
@@ -323,9 +920,14 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 		return () => {
 			window.cancelAnimationFrame(rafId);
 			window.removeEventListener("resize", onResize);
+			renderer.domElement.removeEventListener("pointerdown", onPointerDown);
+			window.removeEventListener("pointermove", onPointerMove);
+			window.removeEventListener("pointerup", onPointerUp);
+			renderer.domElement.removeEventListener("contextmenu", onContextMenu);
+			window.removeEventListener("keyup", onKeyUpFly);
 			transform.dispose();
 			orbit.dispose();
-			for (const d of palette.disposables) {
+			for (const d of state.palette.disposables) {
 				d.dispose();
 			}
 			renderer.dispose();
@@ -334,16 +936,20 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 			}
 			threeRef.current = null;
 		};
-	}, []);
+	}, [commitTransformedPartObjects]);
 
-	// Rebuild part preview when metadata, geometry, or test signals change
+	// Rebuild part preview ONLY when NOT mid-drag
 	useEffect(() => {
 		const ctx = threeRef.current;
-		if (!ctx) return;
+		if (!ctx || isTransformingRef.current) return;
 
 		ctx.transform.detach();
+		ctx.objectMap.clear();
 		while (ctx.partRoot.children.length > 0) {
 			ctx.partRoot.remove(ctx.partRoot.children[0]);
+		}
+		while (ctx.selectionGroup.children.length > 0) {
+			ctx.selectionGroup.remove(ctx.selectionGroup.children[0]);
 		}
 
 		const mappedKind: ElectricalCatalogTypes.PlacedFixture["kind"] =
@@ -375,7 +981,6 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 		ctx.handle = handle;
 		ctx.partRoot.add(handle.group);
 
-		// Compute dimming brightness from subpart emitter or test slider
 		const dimFactor = PartSubpartUtils.computeSignalDimFactor(testVoltageV, 230, 85);
 		const activeBrightness = testSwitchOn ? dimFactor : 0;
 
@@ -394,16 +999,287 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 			true,
 		);
 
-		// Attach transform gizmo to selected element when editing elements
-		if (inspectorTab === "elements") {
-			const matchMesh = handle.partMeshes.find(
-				(m) => m.userData.partElIndex === selectedElementIdx,
-			);
-			if (matchMesh) {
-				ctx.transform.attach(matchMesh);
+		// Index Elements & Subparts, show light proxies, and enforce Layer Visibility
+		handle.group.traverse((obj) => {
+			if (obj.userData.isEditorOnlyProxy) {
+				obj.visible = true;
+			}
+			if (obj.userData.partElIndex !== undefined) {
+				const k = `el:${obj.userData.partElIndex as number}`;
+				const lId = getItemLayerId(geo, k, layers);
+				obj.visible = EditorLayerUtils.isLayerVisible(lId, layers);
+				ctx.objectMap.set(k, obj);
+			} else if (obj.type === "Group" && obj.userData.partSubPath !== undefined) {
+				const k = `sub:${obj.userData.partSubPath as string}`;
+				const lId = getItemLayerId(geo, k, layers);
+				obj.visible = EditorLayerUtils.isLayerVisible(lId, layers);
+				ctx.objectMap.set(k, obj);
+			}
+		});
+
+		// Selection BoxHelpers
+		for (const sKey of selectedKeys) {
+			const obj = ctx.objectMap.get(sKey);
+			if (obj && obj.visible) {
+				ctx.selectionGroup.add(new THREE.BoxHelper(obj, sKey === primaryKey ? 0xf59e0b : 0x38bdf8));
 			}
 		}
-	}, [meta, geo, inspectorTab, selectedElementIdx, testVoltageV, testSwitchOn, testCoverOpen]);
+
+		// Attach TransformControls to primary selected element OR subpart nodeGroup!
+		if (primaryKey) {
+			const target = ctx.objectMap.get(primaryKey);
+			if (target && target.visible) {
+				const lId = getItemLayerId(geo, primaryKey, layers);
+				const lDef = layers.find((l) => l.id === lId);
+				if (!lDef?.locked) {
+					ctx.transform.attach(target);
+				}
+			}
+		}
+	}, [meta, geo, layers, primaryKey, selectedKeys, testVoltageV, testSwitchOn, testCoverOpen]);
+
+	const handleSnapCameraView = useCallback((preset: EditorCoreTypes.EditorCameraViewPreset) => {
+		const ctx = threeRef.current;
+		if (!ctx) return;
+		const pivot = cameraStateRef.current.fixedOrigin;
+		const origin = new THREE.Vector3(pivot[0], pivot[1], pivot[2]);
+		if (preset === "top") ctx.camera.position.set(origin.x, origin.y + 0.85, origin.z + 0.005);
+		else if (preset === "front") ctx.camera.position.set(origin.x, origin.y, origin.z + 0.85);
+		else if (preset === "side") ctx.camera.position.set(origin.x + 0.85, origin.y, origin.z);
+		else ctx.camera.position.set(origin.x + 0.45, origin.y + 0.35, origin.z + 0.72);
+		ctx.orbit.target.copy(origin);
+		ctx.camera.lookAt(origin);
+		ctx.orbit.update();
+	}, []);
+
+	const handleFocusSelection = useCallback(() => {
+		const ctx = threeRef.current;
+		if (!ctx || !primaryKeyRef.current) return;
+		const obj = ctx.objectMap.get(primaryKeyRef.current);
+		if (!obj) return;
+		const center = new THREE.Vector3();
+		obj.getWorldPosition(center);
+		const dir = ctx.camera.position.clone().sub(ctx.orbit.target).normalize();
+		if (dir.lengthSq() < 0.01) dir.set(0.5, 0.3, 0.8).normalize();
+		ctx.camera.position.copy(center).addScaledVector(dir, 0.55);
+		if (cameraStateRef.current.mode === "orbit_fixed") {
+			setCameraState((p) => ({
+				...p,
+				fixedOrigin: [clampN(center.x), clampN(center.y), clampN(center.z)],
+			}));
+		} else {
+			ctx.orbit.target.copy(center);
+			ctx.orbit.update();
+		}
+	}, []);
+
+	const handleDuplicateSelected = useCallback(() => {
+		const addedKeys: string[] = [];
+		setGeo((prev) => {
+			const next = structuredClone(prev);
+			for (const k of selectedKeysRef.current) {
+				if (k.startsWith("el:")) {
+					const idx = Number(k.slice(3));
+					const src = next.elements[idx];
+					if (src) {
+						const copy = structuredClone(src);
+						copy.id = `${src.id ?? "el"}_dup`;
+						copy.pos = [clampN((copy.pos?.[0] ?? 0) + 0.03), copy.pos?.[1] ?? 0, copy.pos?.[2] ?? 0];
+						next.elements.push(copy);
+						addedKeys.push(`el:${next.elements.length - 1}`);
+					}
+				} else if (k.startsWith("sub:")) {
+					const path = k.slice(4);
+					if (!path.includes(".")) {
+						const idx = Number(path);
+						const src = next.subparts?.[idx];
+						if (src) {
+							const copy = structuredClone(src);
+							copy.id = `${src.id ?? "sub"}_dup`;
+							copy.pos = [clampN((copy.pos?.[0] ?? 0) + 0.03), copy.pos?.[1] ?? 0, copy.pos?.[2] ?? 0];
+							next.subparts = [...(next.subparts ?? []), copy];
+							addedKeys.push(`sub:${next.subparts.length - 1}`);
+						}
+					}
+				}
+			}
+			return next;
+		});
+		if (addedKeys.length > 0) {
+			setPrimaryKey(addedKeys[0]);
+			setSelectedKeys(addedKeys);
+			setStatusMsg(`Duplicated ${addedKeys.length} node(s).`);
+		}
+	}, []);
+
+	const handleDeleteSelected = useCallback(() => {
+		if (selectedKeysRef.current.length === 0) return;
+		const elIdxs: number[] = [];
+		const topSubIdxs: number[] = [];
+		for (const k of selectedKeysRef.current) {
+			const lId = getItemLayerId(geoRef.current, k, layersRef.current);
+			if (layersRef.current.find((l) => l.id === lId)?.locked) continue;
+			if (k.startsWith("el:")) elIdxs.push(Number(k.slice(3)));
+			else if (k.startsWith("sub:") && !k.slice(4).includes(".")) topSubIdxs.push(Number(k.slice(4)));
+		}
+		if (elIdxs.length === 0 && topSubIdxs.length === 0) return;
+		setGeo((prev) => {
+			const next = structuredClone(prev);
+			for (const i of elIdxs.sort((a, b) => b - a)) {
+				next.elements.splice(i, 1);
+			}
+			if (next.subparts) {
+				for (const i of topSubIdxs.sort((a, b) => b - a)) {
+					next.subparts.splice(i, 1);
+				}
+			}
+			return next;
+		});
+		setPrimaryKey(null);
+		setSelectedKeys([]);
+		setStatusMsg("Deleted selected unlocked element/subpart(s).");
+	}, []);
+
+	const handleSavePart = useCallback(() => {
+		const cleanId = meta.id.trim().replace(/\s+/g, "_") || `custom_part_${Date.now().toString(36).slice(-4)}`;
+		const finalMeta: PartCatalogLoaderTypes.PartMetadataFile = {
+			...meta,
+			id: cleanId,
+			geometryFile: `${cleanId}_geometry.json`,
+			isCustom: true,
+		};
+		const finalGeo: PartCatalogLoaderTypes.FixtureGeometryDefinition = {
+			...geo,
+			layers,
+		};
+		DeveloperContentStore.saveCustomPart(finalMeta, finalGeo);
+		ElectricalCatalog.reloadRegistry();
+		const updatedChoices = listEditableParts();
+		setChoices(updatedChoices);
+		setSelectedChoiceKey(`${finalMeta.kind}:${finalMeta.id}`);
+		setMeta(finalMeta);
+		setGeo(finalGeo);
+		onPartSaved(cleanId);
+		setStatusMsg(`Saved part "${finalMeta.name}" (${finalMeta.id}) with layers & subparts!`);
+	}, [meta, geo, layers, onPartSaved]);
+
+	// KeybindManager listener for Part Studio
+	useEffect(() => {
+		const onKeyDown = (e: KeyboardEvent) => {
+			flyKeysRef.current.add(e.code);
+			const match = KeybindManager.resolveEvent(e, { groupId: "part_editor" });
+			if (!match) return;
+			const act = match.binding.action;
+			if (act === "axis_lock_x") {
+				e.preventDefault();
+				setAxisConstraint((p) => (p === "X" ? "free" : "X"));
+			} else if (act === "axis_lock_y") {
+				e.preventDefault();
+				setAxisConstraint((p) => (p === "Y" ? "free" : "Y"));
+			} else if (act === "axis_lock_z") {
+				e.preventDefault();
+				setAxisConstraint((p) => (p === "Z" ? "free" : "Z"));
+			} else if (act === "cancel_transform") {
+				if (axisConstraint !== "free" || selectionMode === "marquee") {
+					e.preventDefault();
+					e.stopImmediatePropagation();
+					setAxisConstraint("free");
+					setSelectionMode("click");
+				}
+			} else if (act === "mode_translate") {
+				e.preventDefault();
+				e.stopImmediatePropagation();
+				setGizmoMode("translate");
+			} else if (act === "mode_rotate") {
+				e.preventDefault();
+				e.stopImmediatePropagation();
+				setGizmoMode("rotate");
+			} else if (act === "mode_scale") {
+				e.preventDefault();
+				e.stopImmediatePropagation();
+				setGizmoMode("scale");
+			} else if (act === "toggle_marquee") {
+				e.preventDefault();
+				e.stopImmediatePropagation();
+				setSelectionMode((m) => (m === "click" ? "marquee" : "click"));
+			} else if (act === "focus_selection") {
+				e.preventDefault();
+				e.stopImmediatePropagation();
+				handleFocusSelection();
+			} else if (act === "toggle_snap") {
+				e.preventDefault();
+				e.stopImmediatePropagation();
+				setGridConfig((g) => ({ ...g, snapEnabled: !g.snapEnabled }));
+			} else if (act === "toggle_grid") {
+				e.preventDefault();
+				e.stopImmediatePropagation();
+				setGridConfig((g) => ({ ...g, enabled: !g.enabled }));
+			} else if (act === "toggle_limit_layer") {
+				e.preventDefault();
+				e.stopImmediatePropagation();
+				setLimitSelectionToActiveLayer((l) => !l);
+			} else if (act === "duplicate_selected") {
+				e.preventDefault();
+				e.stopImmediatePropagation();
+				handleDuplicateSelected();
+			} else if (act === "select_all") {
+				e.preventDefault();
+				e.stopImmediatePropagation();
+				const eligible = hierarchyItems
+					.filter((it) =>
+						EditorLayerUtils.isItemSelectable(it.layerId, layers, activeLayerId, limitSelectionToActiveLayer),
+					)
+					.map((it) => it.key);
+				setSelectedKeys(eligible);
+				if (eligible[0]) setPrimaryKey(eligible[0]);
+			} else if (act === "delete_selected") {
+				e.preventDefault();
+				e.stopImmediatePropagation();
+				handleDeleteSelected();
+			} else if (act === "editor_save") {
+				e.preventDefault();
+				e.stopImmediatePropagation();
+				handleSavePart();
+			} else if (act === "part_toggle_power") {
+				e.preventDefault();
+				e.stopImmediatePropagation();
+				setTestSwitchOn((p) => !p);
+			} else if (act === "part_toggle_cover") {
+				e.preventDefault();
+				e.stopImmediatePropagation();
+				setTestCoverOpen((p) => !p);
+			} else if (act === "cam_persp") {
+				e.preventDefault();
+				e.stopImmediatePropagation();
+				handleSnapCameraView("persp");
+			} else if (act === "cam_top") {
+				e.preventDefault();
+				e.stopImmediatePropagation();
+				handleSnapCameraView("top");
+			} else if (act === "cam_front") {
+				e.preventDefault();
+				e.stopImmediatePropagation();
+				handleSnapCameraView("front");
+			} else if (act === "cam_side") {
+				e.preventDefault();
+				e.stopImmediatePropagation();
+				handleSnapCameraView("side");
+			}
+		};
+		window.addEventListener("keydown", onKeyDown, true);
+		return () => window.removeEventListener("keydown", onKeyDown, true);
+	}, [
+		axisConstraint,
+		hierarchyItems,
+		layers,
+		activeLayerId,
+		limitSelectionToActiveLayer,
+		handleFocusSelection,
+		handleDuplicateSelected,
+		handleDeleteSelected,
+		handleSavePart,
+		handleSnapCameraView,
+	]);
 
 	const handleCloneAsNew = () => {
 		const slug = `${meta.id}_custom_${Date.now().toString(36).slice(-4)}`;
@@ -414,30 +1290,14 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 			geometryFile: `${slug}_geometry.json`,
 			isCustom: true,
 		}));
-		setStatusMsg(`Cloned as new part ID "${slug}". Edit and click Save Part to add to catalog!`);
-	};
-
-	const handleSavePart = () => {
-		const cleanId = meta.id.trim().replace(/\s+/g, "_") || `custom_part_${Date.now().toString(36).slice(-4)}`;
-		const finalMeta: PartCatalogLoaderTypes.PartMetadataFile = {
-			...meta,
-			id: cleanId,
-			geometryFile: `${cleanId}_geometry.json`,
-			isCustom: true,
-		};
-		DeveloperContentStore.saveCustomPart(finalMeta, geo);
-		ElectricalCatalog.reloadRegistry();
-		const updatedChoices = listEditableParts();
-		setChoices(updatedChoices);
-		setSelectedChoiceKey(`${finalMeta.kind}:${finalMeta.id}`);
-		setMeta(finalMeta);
-		onPartSaved(cleanId);
-		setStatusMsg(`Saved part "${finalMeta.name}" (${finalMeta.id}) and reloaded catalog!`);
+		setStatusMsg(`Cloned as new part ID "${slug}".`);
 	};
 
 	const handleAddElement = (shape: PartCatalogLoaderTypes.GeometryShapeKind) => {
 		const newEl: PartCatalogLoaderTypes.PartGeometryElement = {
 			id: `el_${Date.now().toString(36).slice(-4)}`,
+			label: `Custom ${shape}`,
+			layerId: activeLayerId,
 			role: "base",
 			shape,
 			material: "brassPolished",
@@ -448,12 +1308,12 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 			height: shape === "cylinder" ? 0.04 : undefined,
 			radius: shape === "dome" || shape === "torus" ? 0.08 : undefined,
 		};
-		setGeo((prev) => {
-			const nextEls = [...prev.elements, newEl];
-			setSelectedElementIdx(nextEls.length - 1);
-			return { ...prev, elements: nextEls };
-		});
-		setInspectorTab("elements");
+		const nextIdx = geo.elements.length;
+		setGeo((prev) => ({ ...prev, elements: [...prev.elements, newEl] }));
+		const k = `el:${nextIdx}`;
+		setPrimaryKey(k);
+		setSelectedKeys([k]);
+		setInspectorTab("inspector");
 	};
 
 	const handleAddSubpart = (template: PartCatalogLoaderTypes.SubpartTemplateKind) => {
@@ -461,6 +1321,8 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 			template === "light_source"
 				? {
 						id: `light_${Date.now().toString(36).slice(-4)}`,
+						label: "Light Source Emitter",
+						layerId: activeLayerId,
 						type: "subpart",
 						template: "light_source",
 						pos: [0, 0, 0.12],
@@ -470,8 +1332,8 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 							watts: 60,
 							ratedVoltage: 230,
 							dimThresholdV: 85,
-							intensity: 3.4,
-							distance: 11,
+							intensity: 14.5,
+							distance: 14,
 							color: "#ffcf86",
 							useInstalledBulb: meta.kind === "lamp_base",
 							castShadow: true,
@@ -482,6 +1344,8 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 				: template === "rocker_switch"
 					? {
 							id: `rocker_${Date.now().toString(36).slice(-4)}`,
+							label: "Rocker Paddle",
+							layerId: activeLayerId,
 							type: "subpart",
 							template: "rocker_switch",
 							role: "cover",
@@ -496,6 +1360,8 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 						}
 					: {
 							id: `ind_${Date.now().toString(36).slice(-4)}`,
+							label: "Neon Indicator Bulb",
+							layerId: activeLayerId,
 							type: "subpart",
 							template: "indicator_bulb",
 							pos: [0, 0.04, 0.035],
@@ -508,19 +1374,55 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 							},
 						};
 
-		setGeo((prev) => {
-			const nextSubs = [...(prev.subparts ?? []), node];
-			setSelectedSubpartIdx(nextSubs.length - 1);
-			return { ...prev, subparts: nextSubs };
-		});
-		setInspectorTab("subparts");
+		// Add as child if a subpart is selected and user chooses nested? Default root; keep easy root add + optional child button in inspector!
+		const nextIdx = (geo.subparts ?? []).length;
+		setGeo((prev) => ({ ...prev, subparts: [...(prev.subparts ?? []), node] }));
+		const k = `sub:${nextIdx}`;
+		setPrimaryKey(k);
+		setSelectedKeys([k]);
+		setInspectorTab("inspector");
 	};
 
-	const currentElement = geo.elements[selectedElementIdx] ?? null;
-	const currentSubpart = (geo.subparts ?? [])[selectedSubpartIdx] ?? null;
+	const migratePartLayerIds = (
+		draft: PartCatalogLoaderTypes.FixtureGeometryDefinition,
+		oldId: string,
+		newId: string,
+	) => {
+		for (const el of draft.elements) {
+			if ((el.layerId ?? EditorLayerUtils.defaultPartLayerForKind("element", el.role)) === oldId) {
+				el.layerId = newId;
+			}
+		}
+		mapAllSubparts(draft.subparts, (sp) => {
+			if ((sp.layerId ?? EditorLayerUtils.defaultPartLayerForKind("subpart", sp.role)) === oldId) {
+				sp.layerId = newId;
+			}
+		});
+	};
+
+	const assignKeysToLayer = (keys: string[], layerId: string) => {
+		setGeo((prev) => {
+			const next = structuredClone(prev);
+			for (const k of keys) {
+				if (k.startsWith("el:")) {
+					const idx = Number(k.slice(3));
+					if (next.elements[idx]) next.elements[idx].layerId = layerId;
+				} else if (k.startsWith("sub:")) {
+					const sp = getSubpartByPath(next.subparts, k.slice(4));
+					if (sp) sp.layerId = layerId;
+				}
+			}
+			return next;
+		});
+	};
+
+	const currentElement = primaryKey?.startsWith("el:") ? geo.elements[Number(primaryKey.slice(3))] ?? null : null;
+	const currentSubpart = primaryKey?.startsWith("sub:")
+		? getSubpartByPath(geo.subparts, primaryKey.slice(4))
+		: null;
 
 	return (
-		<div className="flex h-full min-h-0 flex-col gap-3">
+		<div className="flex h-full min-h-0 flex-col gap-2">
 			{/* Top Toolbar */}
 			<div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-700 bg-[#10141b] px-3 py-2">
 				<div className="flex flex-wrap items-center gap-2">
@@ -528,7 +1430,7 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 						data-testid="part-editor-select"
 						value={selectedChoiceKey}
 						onChange={(e) => selectPartFromKey(e.target.value)}
-						className="rounded border border-stone-600 bg-stone-900 px-2.5 py-1.5 text-xs font-semibold text-stone-100"
+						className="rounded border border-stone-600 bg-stone-900 px-2.5 py-1 text-xs font-semibold text-stone-100"
 					>
 						{choices.map((c) => (
 							<option key={`${c.kind}:${c.id}`} value={`${c.kind}:${c.id}`}>
@@ -541,11 +1443,36 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 						type="button"
 						data-testid="btn-clone-part"
 						onClick={handleCloneAsNew}
-						className="inline-flex items-center gap-1 rounded border border-sky-500/50 bg-sky-950/70 px-2.5 py-1.5 text-xs font-semibold text-sky-200 hover:bg-sky-900"
+						className="inline-flex items-center gap-1 rounded border border-sky-500/50 bg-sky-950/70 px-2.5 py-1 text-xs font-semibold text-sky-200 hover:bg-sky-900"
 					>
 						<Copy className="h-3.5 w-3.5" />
 						<span>Clone as New</span>
 					</button>
+
+					<div className="flex items-center gap-1 border-l border-stone-700 pl-2">
+						{(
+							[
+								["translate", Move, "Move [G]"],
+								["rotate", RotateCw, "Rotate [R]"],
+								["scale", Scale, "Scale [S]"],
+							] as const
+						).map(([gm, Icon, label]) => (
+							<button
+								key={gm}
+								type="button"
+								data-testid={`part-btn-gizmo-${gm}`}
+								onClick={() => setGizmoMode(gm)}
+								className={`inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-semibold ${
+									gizmoMode === gm
+										? "bg-amber-500 text-stone-950"
+										: "bg-stone-800 text-stone-300 hover:bg-stone-700"
+								}`}
+							>
+								<Icon className="h-3.5 w-3.5" />
+								<span>{label}</span>
+							</button>
+						))}
+					</div>
 				</div>
 
 				<div className="flex flex-wrap items-center gap-2">
@@ -553,7 +1480,7 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 						type="button"
 						data-testid="btn-save-part"
 						onClick={handleSavePart}
-						className="inline-flex items-center gap-1 rounded bg-amber-500 px-3 py-1.5 text-xs font-bold text-stone-950 hover:bg-amber-400"
+						className="inline-flex items-center gap-1 rounded bg-amber-500 px-3 py-1 text-xs font-bold text-stone-950 hover:bg-amber-400"
 					>
 						<Save className="h-3.5 w-3.5" />
 						<span>Save Custom Part</span>
@@ -561,7 +1488,7 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 					<button
 						type="button"
 						onClick={() => setExportJson(JSON.stringify({ meta, geometry: geo }, null, "\t"))}
-						className="inline-flex items-center gap-1 rounded border border-stone-600 bg-stone-800 px-2.5 py-1.5 text-xs font-semibold text-stone-200 hover:bg-stone-700"
+						className="inline-flex items-center gap-1 rounded border border-stone-600 bg-stone-800 px-2 py-1 text-xs font-semibold text-stone-200 hover:bg-stone-700"
 					>
 						<Download className="h-3.5 w-3.5" />
 						<span>JSON</span>
@@ -569,21 +1496,79 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 				</div>
 			</div>
 
+			{/* Advanced Grid, Camera, Fixed Pivot, Selection & Keybind Bar */}
+			<EditorGridCameraBar
+				gridConfig={gridConfig}
+				gridPresets={PART_GRID_PRESETS}
+				cameraState={cameraState}
+				selectionMode={selectionMode}
+				axisConstraint={axisConstraint}
+				activeKeybindGroup={keybindSummary.group}
+				activeKeybindLayers={keybindSummary.layers}
+				onChangeGridConfig={setGridConfig}
+				onChangeCameraState={setCameraState}
+				onSnapCameraView={handleSnapCameraView}
+				onSetPivotToSelection={() => {
+					const obj = primaryKey ? threeRef.current?.objectMap.get(primaryKey) : null;
+					if (!obj) return;
+					const wp = new THREE.Vector3();
+					obj.getWorldPosition(wp);
+					setCameraState((p) => ({ ...p, fixedOrigin: [clampN(wp.x), clampN(wp.y), clampN(wp.z)] }));
+				}}
+				onResetPivot={() => setCameraState((p) => ({ ...p, fixedOrigin: [0, 0, 0.06] }))}
+				onChangeSelectionMode={setSelectionMode}
+				onChangeAxisConstraint={setAxisConstraint}
+			/>
+
 			{/* Main Workbench Grid */}
 			<div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-12">
-				{/* Left 3D Preview + Signal Bus Simulation Bar */}
 				<div className="flex min-h-[340px] flex-col gap-2 lg:col-span-7">
 					<div className="relative flex-1 overflow-hidden rounded-lg border border-stone-700 bg-[#0c1118]">
-						<div ref={hostRef} className="h-full w-full" />
-						<div className="pointer-events-none absolute bottom-2 left-2 rounded border border-stone-700 bg-black/75 px-2.5 py-1 text-[11px] text-stone-300">
+						<div ref={hostRef} data-testid="part-editor-canvas-host" className="h-full w-full" />
+
+						{marqueeRect && (
+							<div
+								className="pointer-events-none absolute border border-sky-400 bg-sky-400/20"
+								style={{
+									left: `${marqueeRect.left}px`,
+									top: `${marqueeRect.top}px`,
+									width: `${marqueeRect.width}px`,
+									height: `${marqueeRect.height}px`,
+								}}
+							/>
+						)}
+
+						<div className="pointer-events-none absolute left-2 top-2 rounded border border-stone-700/90 bg-black/80 px-2.5 py-1.5 font-mono text-[11px] text-stone-200">
+							<div className="flex items-center gap-2">
+								<span className="font-bold text-amber-300">
+									Sel ({selectedKeys.length}): {primaryKey ?? "none"}
+								</span>
+								<span>·</span>
+								<span className="text-sky-300">
+									Active Layer: {activeLayerId}
+									{limitSelectionToActiveLayer ? " [LOCKED TO LAYER]" : ""}
+								</span>
+							</div>
+							{liveTransformReadout && (
+								<div className="mt-0.5 text-[10px] text-emerald-300">
+									Pos: [{liveTransformReadout.pos.join(", ")}] · RotDeg: [
+									{liveTransformReadout.rotDeg.join(", ")}] · Axis:{" "}
+									{liveTransformReadout.activeAxis ?? axisConstraint}
+									{liveTransformReadout.dragging ? " (DRAGGING)" : ""}
+								</div>
+							)}
+							<div className="mt-0.5 text-[10px] text-stone-400">{hoveredHudInfo}</div>
+						</div>
+
+						<div className="pointer-events-none absolute bottom-2 left-2 rounded border border-stone-700 bg-black/80 px-2.5 py-1 text-[11px] text-stone-300">
 							{statusMsg}
 						</div>
 					</div>
 
-					{/* Live Signal Bus & Dimming Test Bench */}
+					{/* Signal Test Bench */}
 					<div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-stone-700 bg-[#10141b] px-3 py-2 text-xs">
-						<label className="flex flex-1 items-center gap-2 text-stone-300 min-w-[180px]">
-							<Lightbulb className="h-4 w-4 text-amber-400 shrink-0" />
+						<label className="flex min-w-[180px] flex-1 items-center gap-2 text-stone-300">
+							<Lightbulb className="h-4 w-4 shrink-0 text-amber-400" />
 							<span className="whitespace-nowrap">Signal Voltage:</span>
 							<input
 								type="range"
@@ -605,7 +1590,7 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 								onChange={(e) => setTestSwitchOn(e.target.checked)}
 								className="h-3.5 w-3.5 accent-amber-500"
 							/>
-							<span>is_on / Rocker</span>
+							<span>is_on [Space]</span>
 						</label>
 
 						<label className="flex items-center gap-1.5 text-stone-200">
@@ -615,35 +1600,248 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 								onChange={(e) => setTestCoverOpen(e.target.checked)}
 								className="h-3.5 w-3.5 accent-amber-500"
 							/>
-							<span>Cover Removed</span>
+							<span>Cover Removed [C]</span>
 						</label>
 					</div>
 				</div>
 
-				{/* Right Inspector */}
-				<div className="flex min-h-0 flex-col gap-3 rounded-lg border border-stone-700 bg-[#10141b] p-3 lg:col-span-5 overflow-y-auto">
-					<div className="flex gap-1.5">
+				{/* Right Panel: Hierarchy / Layers / Inspector / Metadata */}
+				<div className="flex min-h-0 flex-col gap-2.5 overflow-y-auto rounded-lg border border-stone-700 bg-[#10141b] p-3 lg:col-span-5">
+					<div className="flex flex-wrap items-center gap-1">
 						{(
 							[
-								["subparts", "Subparts & Signals"],
-								["elements", "3D Elements"],
-								["meta", "Metadata & Terminals"],
+								["hierarchy", ListTree, "Hierarchy"],
+								["layers", Layers, `Layers (${layers.length})`],
+								["inspector", Sliders, "Inspector"],
+								["meta", Copy, "Part Meta"],
 							] as const
-						).map(([tKey, tLabel]) => (
+						).map(([tKey, Icon, tLabel]) => (
 							<button
 								key={tKey}
 								type="button"
+								data-testid={`part-side-tab-${tKey}`}
 								onClick={() => setInspectorTab(tKey)}
-								className={`rounded px-2.5 py-1.5 text-xs font-semibold ${
+								className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold ${
 									inspectorTab === tKey
 										? "bg-amber-500 text-stone-950"
 										: "bg-stone-800 text-stone-300 hover:bg-stone-700"
 								}`}
 							>
-								{tLabel}
+								<Icon className="h-3.5 w-3.5" />
+								<span>{tLabel}</span>
 							</button>
 						))}
 					</div>
+
+					{/* Quick Add Row */}
+					<div className="flex flex-wrap items-center gap-1 rounded border border-stone-800 bg-[#0b0e14] p-1.5 text-[11px]">
+						<span className="px-1 font-bold text-stone-400">+Subpart:</span>
+						{(["light_source", "rocker_switch", "indicator_bulb"] as const).map((tpl) => (
+							<button
+								key={tpl}
+								type="button"
+								data-testid={`btn-add-subpart-${tpl}`}
+								onClick={() => handleAddSubpart(tpl)}
+								className="inline-flex items-center gap-0.5 rounded bg-sky-700 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-sky-600"
+							>
+								<Plus className="h-3 w-3" />
+								<span>{tpl}</span>
+							</button>
+						))}
+						<span className="ml-1 px-1 font-bold text-stone-400">+Mesh:</span>
+						{(["box", "cylinder", "dome"] as const).map((sh) => (
+							<button
+								key={sh}
+								type="button"
+								onClick={() => handleAddElement(sh)}
+								className="inline-flex items-center gap-0.5 rounded bg-stone-700 px-1.5 py-0.5 text-[10px] font-semibold text-stone-100 hover:bg-stone-600"
+							>
+								<Plus className="h-3 w-3" />
+								<span>{sh}</span>
+							</button>
+						))}
+					</div>
+
+					{inspectorTab === "layers" && (
+						<EditorLayerPanel
+							layers={layers}
+							activeLayerId={activeLayerId}
+							limitSelectionToActiveLayer={limitSelectionToActiveLayer}
+							itemCountsByLayer={itemCountsByLayer}
+							selectedCount={selectedKeys.length}
+							onSelectActiveLayer={(id) => setActiveLayerId(id)}
+							onToggleLimitToActiveLayer={setLimitSelectionToActiveLayer}
+							onToggleLayerVisible={(id) =>
+								setGeo((prev) => ({
+									...prev,
+									layers: EditorLayerUtils.ensurePartLayers(prev.layers).map((l) =>
+										l.id === id ? { ...l, visible: !l.visible } : l,
+									),
+								}))
+							}
+							onToggleLayerLocked={(id) =>
+								setGeo((prev) => ({
+									...prev,
+									layers: EditorLayerUtils.ensurePartLayers(prev.layers).map((l) =>
+										l.id === id ? { ...l, locked: !l.locked } : l,
+									),
+								}))
+							}
+							onCreateLayer={(idInput, labelInput) => {
+								const res = EditorLayerUtils.createLayer(layers, idInput, labelInput);
+								setGeo((prev) => ({ ...prev, layers: res.nextLayers }));
+								setActiveLayerId(res.created.id);
+							}}
+							onEditLayer={(targetId, patch) => {
+								let errOut: string | undefined;
+								let resolved = targetId;
+								setGeo((prev) => {
+									const next = structuredClone(prev);
+									const curLayers = EditorLayerUtils.ensurePartLayers(next.layers);
+									const res = EditorLayerUtils.updateLayer(
+										curLayers,
+										targetId,
+										patch,
+										(oldId, newId) => migratePartLayerIds(next, oldId, newId),
+									);
+									if (res.error) {
+										errOut = res.error;
+										return prev;
+									}
+									resolved = res.resolvedId;
+									next.layers = res.nextLayers;
+									return next;
+								});
+								if (errOut) return { error: errOut };
+								if (activeLayerId === targetId && resolved !== targetId) setActiveLayerId(resolved);
+								return {};
+							}}
+							onDeleteLayer={(deleteId) => {
+								let fallback = activeLayerId;
+								setGeo((prev) => {
+									const next = structuredClone(prev);
+									const curLayers = EditorLayerUtils.ensurePartLayers(next.layers);
+									const res = EditorLayerUtils.deleteLayer(curLayers, deleteId, (oldId, fbId) =>
+										migratePartLayerIds(next, oldId, fbId),
+									);
+									if (res.error) return prev;
+									fallback = res.fallbackId;
+									next.layers = res.nextLayers;
+									return next;
+								});
+								if (activeLayerId === deleteId) setActiveLayerId(fallback);
+							}}
+							onAssignSelectedToLayer={(layerId) => assignKeysToLayer(selectedKeys, layerId)}
+							onSelectAllInLayer={(layerId) => {
+								const list = hierarchyItems.filter((it) => it.layerId === layerId).map((it) => it.key);
+								if (list.length > 0) {
+									setPrimaryKey(list[0]);
+									setSelectedKeys(list);
+								}
+							}}
+						/>
+					)}
+
+					{inspectorTab === "hierarchy" && (
+						<EditorHierarchyPanel
+							layers={layers}
+							activeLayerId={activeLayerId}
+							limitSelectionToActiveLayer={limitSelectionToActiveLayer}
+							items={hierarchyItems}
+							selectedKeys={selectedKeys}
+							primaryKey={primaryKey}
+							onToggleExpandItem={(key) =>
+								setExpandedSubPaths((prev) => ({ ...prev, [key]: prev[key] === false }))
+							}
+							onSelectItem={(key, mods) => {
+								const it = hierarchyItems.find((i) => i.key === key);
+								if (
+									it &&
+									!EditorLayerUtils.isItemSelectable(
+										it.layerId,
+										layers,
+										activeLayerId,
+										limitSelectionToActiveLayer,
+									)
+								) {
+									setStatusMsg(`Blocked by layer lock/visibility/filter ("${it.layerId}").`);
+									return;
+								}
+								if (mods.shift && lastClickedKey) {
+									const a = hierarchyItems.findIndex((i) => i.key === lastClickedKey);
+									const b = hierarchyItems.findIndex((i) => i.key === key);
+									if (a !== -1 && b !== -1) {
+										const lo = Math.min(a, b);
+										const hi = Math.max(a, b);
+										const range = hierarchyItems
+											.slice(lo, hi + 1)
+											.filter((x) =>
+												EditorLayerUtils.isItemSelectable(
+													x.layerId,
+													layers,
+													activeLayerId,
+													limitSelectionToActiveLayer,
+												),
+											)
+											.map((x) => x.key);
+										setPrimaryKey(key);
+										setSelectedKeys(Array.from(new Set([...selectedKeys, ...range])));
+										return;
+									}
+								}
+								if (mods.ctrl) {
+									const exists = selectedKeys.includes(key);
+									const next = exists ? selectedKeys.filter((x) => x !== key) : [...selectedKeys, key];
+									setPrimaryKey(key);
+									setSelectedKeys(next.length > 0 ? next : [key]);
+									return;
+								}
+								setPrimaryKey(key);
+								setSelectedKeys([key]);
+								setLastClickedKey(key);
+							}}
+							onSelectAll={() => {
+								const list = hierarchyItems
+									.filter((i) =>
+										EditorLayerUtils.isItemSelectable(
+											i.layerId,
+											layers,
+											activeLayerId,
+											limitSelectionToActiveLayer,
+										),
+									)
+									.map((i) => i.key);
+								if (list.length > 0) {
+									setPrimaryKey(list[0]);
+									setSelectedKeys(list);
+								}
+							}}
+							onInvertSelection={() => {
+								const s = new Set(selectedKeys);
+								const inv = hierarchyItems
+									.filter(
+										(i) =>
+											!s.has(i.key) &&
+											EditorLayerUtils.isItemSelectable(
+												i.layerId,
+												layers,
+												activeLayerId,
+												limitSelectionToActiveLayer,
+											),
+									)
+									.map((i) => i.key);
+								setPrimaryKey(inv[0] ?? null);
+								setSelectedKeys(inv);
+							}}
+							onDeselectAll={() => {
+								setPrimaryKey(null);
+								setSelectedKeys([]);
+							}}
+							onDuplicateSelected={handleDuplicateSelected}
+							onDeleteSelected={handleDeleteSelected}
+							onFocusSelected={handleFocusSelection}
+						/>
+					)}
 
 					{inspectorTab === "meta" && (
 						<div className="space-y-2.5 text-xs">
@@ -677,7 +1875,6 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 									</select>
 								</label>
 							</div>
-
 							<label className="block text-[11px] text-stone-400">
 								Display Name
 								<input
@@ -688,7 +1885,6 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 									className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-2 py-1 text-stone-100"
 								/>
 							</label>
-
 							<label className="block text-[11px] text-stone-400">
 								Description
 								<textarea
@@ -698,7 +1894,6 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 									className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-2 py-1 text-stone-100"
 								/>
 							</label>
-
 							<div className="grid grid-cols-3 gap-2">
 								<label className="text-[11px] text-stone-400">
 									Price ($)
@@ -728,7 +1923,6 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 									/>
 								</label>
 							</div>
-
 							<label className="flex items-center gap-2 text-xs text-stone-200">
 								<input
 									type="checkbox"
@@ -741,406 +1935,333 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 						</div>
 					)}
 
-					{inspectorTab === "elements" && (
-						<div className="space-y-2.5 text-xs">
-							<div className="flex flex-wrap gap-1.5">
-								{(["box", "cylinder", "dome", "torus"] as const).map((shape) => (
-									<button
-										key={shape}
-										type="button"
-										onClick={() => handleAddElement(shape)}
-										className="inline-flex items-center gap-1 rounded bg-sky-700 px-2 py-1 text-[11px] font-semibold text-white hover:bg-sky-600"
-									>
-										<Plus className="h-3 w-3" />
-										<span>{shape}</span>
-									</button>
-								))}
+					{/* Selected Element or Subpart Property Inspector */}
+					{inspectorTab !== "meta" && currentElement && primaryKey && (
+						<div className="space-y-2 rounded border border-stone-800 bg-[#0b0e14] p-2.5 text-xs">
+							<div className="font-bold text-amber-200">
+								Mesh Element: {currentElement.label ?? currentElement.id ?? primaryKey}
 							</div>
-
-							<div className="max-h-32 space-y-1 overflow-y-auto rounded border border-stone-800 bg-[#0b0e14] p-1.5">
-								{geo.elements.map((el, idx) => (
-									<div
-										key={idx}
-										className={`flex items-center justify-between rounded px-2 py-1 ${
-											idx === selectedElementIdx
-												? "border border-amber-500/50 bg-amber-500/20 text-amber-200"
-												: "text-stone-300 hover:bg-stone-800"
-										}`}
+							<div className="grid grid-cols-3 gap-1.5">
+								<label className="text-[11px] text-stone-400">
+									Layer
+									<select
+										value={getItemLayerId(geo, primaryKey, layers)}
+										onChange={(e) => assignKeysToLayer([primaryKey], e.target.value)}
+										className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1 py-1 font-mono text-stone-100"
 									>
-										<button
-											type="button"
-											onClick={() => setSelectedElementIdx(idx)}
-											className="flex-1 text-left"
-										>
-											#{idx + 1} {el.shape} · {el.role} · {el.material}
-										</button>
-										<button
-											type="button"
-											onClick={() => {
-												setGeo((prev) => ({
-													...prev,
-													elements: prev.elements.filter((_, i) => i !== idx),
-												}));
-												setSelectedElementIdx(Math.max(0, idx - 1));
-											}}
-											className="text-rose-400 hover:text-rose-300"
-										>
-											<Trash2 className="h-3.5 w-3.5" />
-										</button>
-									</div>
-								))}
-							</div>
-
-							{currentElement && (
-								<div className="space-y-2 rounded border border-stone-800 bg-[#0b0e14] p-2.5">
-									<div className="grid grid-cols-2 gap-2">
-										<label className="text-[11px] text-stone-400">
-											Role
-											<select
-												value={currentElement.role}
-												onChange={(e) => {
-													const role = e.target.value as PartCatalogLoaderTypes.GeometryElementRole;
-													setGeo((prev) => {
-														const next = structuredClone(prev);
-														next.elements[selectedElementIdx].role = role;
-														return next;
-													});
-												}}
-												className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 text-stone-100"
-											>
-												<option value="base">base</option>
-												<option value="cover">cover</option>
-												<option value="leftRocker">leftRocker</option>
-												<option value="rightRocker">rightRocker</option>
-												<option value="heatIndicator">heatIndicator</option>
-											</select>
-										</label>
-										<label className="text-[11px] text-stone-400">
-											Material / #Hex
-											<select
-												value={currentElement.material}
-												onChange={(e) => {
-													const mat = e.target.value;
-													setGeo((prev) => {
-														const next = structuredClone(prev);
-														next.elements[selectedElementIdx].material = mat;
-														return next;
-													});
-												}}
-												className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 text-stone-100"
-											>
-												{PART_MATERIALS.map((m) => (
-													<option key={m} value={m}>
-														{m}
-													</option>
-												))}
-											</select>
-										</label>
-									</div>
-									<div className="grid grid-cols-3 gap-1.5">
-										{(["X", "Y", "Z"] as const).map((axis, i) => (
-											<label key={axis} className="text-[11px] text-stone-400">
-												Pos {axis}
-												<input
-													type="number"
-													step={0.01}
-													value={(currentElement.pos ?? [0, 0, 0])[i]}
-													onChange={(e) => {
-														const v = clampN(Number(e.target.value));
-														setGeo((prev) => {
-															const next = structuredClone(prev);
-															const cur = next.elements[selectedElementIdx].pos ?? [0, 0, 0];
-															cur[i] = v;
-															next.elements[selectedElementIdx].pos = [...cur] as [number, number, number];
-															return next;
-														});
-													}}
-													className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
-												/>
-											</label>
+										{layers.map((l) => (
+											<option key={l.id} value={l.id}>
+												{l.id}
+											</option>
 										))}
-									</div>
-								</div>
-							)}
+									</select>
+								</label>
+								<label className="text-[11px] text-stone-400">
+									Role
+									<select
+										value={currentElement.role}
+										onChange={(e) => {
+											const idx = Number(primaryKey.slice(3));
+											const role = e.target.value as PartCatalogLoaderTypes.GeometryElementRole;
+											setGeo((prev) => {
+												const next = structuredClone(prev);
+												if (next.elements[idx]) next.elements[idx].role = role;
+												return next;
+											});
+										}}
+										className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1 py-1 text-stone-100"
+									>
+										<option value="base">base</option>
+										<option value="cover">cover</option>
+										<option value="leftRocker">leftRocker</option>
+										<option value="rightRocker">rightRocker</option>
+										<option value="heatIndicator">heatIndicator</option>
+									</select>
+								</label>
+								<label className="text-[11px] text-stone-400">
+									Material
+									<select
+										value={currentElement.material}
+										onChange={(e) => {
+											const idx = Number(primaryKey.slice(3));
+											const mat = e.target.value;
+											setGeo((prev) => {
+												const next = structuredClone(prev);
+												if (next.elements[idx]) next.elements[idx].material = mat;
+												return next;
+											});
+										}}
+										className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1 py-1 text-stone-100"
+									>
+										{PART_MATERIALS.map((m) => (
+											<option key={m} value={m}>
+												{m}
+											</option>
+										))}
+									</select>
+								</label>
+							</div>
+							<div className="grid grid-cols-3 gap-1.5">
+								{(["X", "Y", "Z"] as const).map((axis, i) => (
+									<label key={axis} className="text-[11px] text-stone-400">
+										Pos {axis}
+										<input
+											type="number"
+											step={0.005}
+											value={(currentElement.pos ?? [0, 0, 0])[i]}
+											onChange={(e) => {
+												const idx = Number(primaryKey.slice(3));
+												const v = clampN(Number(e.target.value));
+												setGeo((prev) => {
+													const next = structuredClone(prev);
+													if (next.elements[idx]) {
+														const cur = next.elements[idx].pos ?? [0, 0, 0];
+														cur[i] = v;
+														next.elements[idx].pos = [...cur] as [number, number, number];
+													}
+													return next;
+												});
+											}}
+											className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
+										/>
+									</label>
+								))}
+							</div>
 						</div>
 					)}
 
-					{inspectorTab === "subparts" && (
-						<div className="space-y-2.5 text-xs">
-							<div className="flex flex-wrap gap-1.5">
-								{(["light_source", "rocker_switch", "indicator_bulb"] as const).map((tpl) => (
-									<button
-										key={tpl}
-										type="button"
-										data-testid={`btn-add-subpart-${tpl}`}
-										onClick={() => handleAddSubpart(tpl)}
-										className="inline-flex items-center gap-1 rounded bg-sky-700 px-2 py-1 text-[11px] font-semibold text-white hover:bg-sky-600"
+					{inspectorTab !== "meta" && currentSubpart && primaryKey && (
+						<div className="space-y-2 rounded border border-stone-800 bg-[#0b0e14] p-2.5 text-xs">
+							<div className="flex items-center justify-between">
+								<span className="font-bold text-lime-200">
+									Subpart ({currentSubpart.template}): {primaryKey}
+								</span>
+								<button
+									type="button"
+									onClick={() => {
+										const path = primaryKey.slice(4);
+										const childNode: PartCatalogLoaderTypes.PartSubpartNode = {
+											id: `ind_child_${Date.now().toString(36).slice(-4)}`,
+											label: "Child Indicator Bulb",
+											layerId: activeLayerId,
+											type: "subpart",
+											template: "indicator_bulb",
+											pos: [0, 0.03, 0.01],
+											signalBindingIn: "is_on",
+											templateArgs: { offColor: "#402016", onColor: "#ff6622", radius: 0.01 },
+										};
+										setGeo((prev) => {
+											const next = structuredClone(prev);
+											const parent = getSubpartByPath(next.subparts, path);
+											if (parent) {
+												parent.children = [...(parent.children ?? []), childNode];
+											}
+											return next;
+										});
+									}}
+									className="rounded border border-sky-500/40 bg-sky-950/70 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200 hover:bg-sky-900"
+								>
+									+ Child Node
+								</button>
+							</div>
+							<div className="grid grid-cols-3 gap-2">
+								<label className="text-[11px] text-stone-400">
+									Layer
+									<select
+										value={getItemLayerId(geo, primaryKey, layers)}
+										onChange={(e) => assignKeysToLayer([primaryKey], e.target.value)}
+										className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1 py-1 font-mono text-stone-100"
 									>
-										<Plus className="h-3 w-3" />
-										<span>{tpl}</span>
-									</button>
+										{layers.map((l) => (
+											<option key={l.id} value={l.id}>
+												{l.id}
+											</option>
+										))}
+									</select>
+								</label>
+								<label className="text-[11px] text-stone-400">
+									Signal Out
+									<input
+										type="text"
+										value={currentSubpart.signalBindingOut ?? ""}
+										onChange={(e) => {
+											const val = e.target.value;
+											const path = primaryKey.slice(4);
+											setGeo((prev) => {
+												const next = structuredClone(prev);
+												const sp = getSubpartByPath(next.subparts, path);
+												if (sp) sp.signalBindingOut = val || undefined;
+												return next;
+											});
+										}}
+										placeholder="is_on"
+										className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
+									/>
+								</label>
+								<label className="text-[11px] text-stone-400">
+									Signal In
+									<input
+										type="text"
+										value={currentSubpart.signalBindingIn ?? ""}
+										onChange={(e) => {
+											const val = e.target.value;
+											const path = primaryKey.slice(4);
+											setGeo((prev) => {
+												const next = structuredClone(prev);
+												const sp = getSubpartByPath(next.subparts, path);
+												if (sp) sp.signalBindingIn = val || undefined;
+												return next;
+											});
+										}}
+										placeholder="voltage"
+										className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
+									/>
+								</label>
+							</div>
+							<div className="grid grid-cols-3 gap-1.5">
+								{(["X", "Y", "Z"] as const).map((axis, i) => (
+									<label key={axis} className="text-[11px] text-stone-400">
+										Pos {axis}
+										<input
+											type="number"
+											step={0.005}
+											value={(currentSubpart.pos ?? [0, 0, 0])[i]}
+											onChange={(e) => {
+												const v = clampN(Number(e.target.value));
+												const path = primaryKey.slice(4);
+												setGeo((prev) => {
+													const next = structuredClone(prev);
+													const sp = getSubpartByPath(next.subparts, path);
+													if (sp) {
+														const p = sp.pos ?? [0, 0, 0];
+														p[i] = v;
+														sp.pos = [...p] as [number, number, number];
+													}
+													return next;
+												});
+											}}
+											className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
+										/>
+									</label>
 								))}
 							</div>
 
-							<div className="max-h-32 space-y-1 overflow-y-auto rounded border border-stone-800 bg-[#0b0e14] p-1.5">
-								{(geo.subparts ?? []).length === 0 ? (
-									<div className="px-2 py-1 text-stone-500">No modular subparts attached yet.</div>
-								) : (
-									(geo.subparts ?? []).map((sp, idx) => (
-										<div
-											key={idx}
-											className={`flex items-center justify-between rounded px-2 py-1 ${
-												idx === selectedSubpartIdx
-													? "border border-amber-500/50 bg-amber-500/20 text-amber-200"
-													: "text-stone-300 hover:bg-stone-800"
-											}`}
+							{currentSubpart.template === "light_source" && (
+								<div className="grid grid-cols-2 gap-2 border-t border-stone-800 pt-2">
+									<label className="text-[11px] text-stone-400">
+										Light Type
+										<select
+											value={currentSubpart.templateArgs?.lightType ?? "point"}
+											onChange={(e) => {
+												const lt = e.target.value as PartCatalogLoaderTypes.LightEmitterKind;
+												const path = primaryKey.slice(4);
+												setGeo((prev) => {
+													const next = structuredClone(prev);
+													const sp = getSubpartByPath(next.subparts, path);
+													if (sp) sp.templateArgs = { ...sp.templateArgs, lightType: lt };
+													return next;
+												});
+											}}
+											className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 text-stone-100"
 										>
-											<button
-												type="button"
-												onClick={() => setSelectedSubpartIdx(idx)}
-												className="flex-1 text-left"
-											>
-												{sp.template} ({sp.signalBindingIn ?? sp.signalBindingOut ?? "none"})
-											</button>
-											<button
-												type="button"
-												onClick={() => {
-													setGeo((prev) => ({
-														...prev,
-														subparts: (prev.subparts ?? []).filter((_, i) => i !== idx),
-													}));
-													setSelectedSubpartIdx(Math.max(0, idx - 1));
-												}}
-												className="text-rose-400 hover:text-rose-300"
-											>
-												<Trash2 className="h-3.5 w-3.5" />
-											</button>
-										</div>
-									))
-								)}
-							</div>
-
-							{currentSubpart && (
-								<div className="space-y-2 rounded border border-stone-800 bg-[#0b0e14] p-2.5">
-									<div className="grid grid-cols-2 gap-2">
-										<label className="text-[11px] text-stone-400">
-											Signal Out
-											<input
-												type="text"
-												value={currentSubpart.signalBindingOut ?? ""}
-												onChange={(e) => {
-													const val = e.target.value;
-													setGeo((prev) => {
-														const next = structuredClone(prev);
-														const sp = next.subparts?.[selectedSubpartIdx];
-														if (sp) sp.signalBindingOut = val || undefined;
-														return next;
-													});
-												}}
-												placeholder="e.g. is_on"
-												className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
-											/>
-										</label>
-										<label className="text-[11px] text-stone-400">
-											Signal In
-											<input
-												type="text"
-												value={currentSubpart.signalBindingIn ?? ""}
-												onChange={(e) => {
-													const val = e.target.value;
-													setGeo((prev) => {
-														const next = structuredClone(prev);
-														const sp = next.subparts?.[selectedSubpartIdx];
-														if (sp) sp.signalBindingIn = val || undefined;
-														return next;
-													});
-												}}
-												placeholder="e.g. voltage"
-												className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
-											/>
-										</label>
-									</div>
-
-									<div className="grid grid-cols-3 gap-1.5">
-										{(["X", "Y", "Z"] as const).map((axis, i) => (
-											<label key={axis} className="text-[11px] text-stone-400">
-												Pos {axis}
-												<input
-													type="number"
-													step={0.01}
-													value={(currentSubpart.pos ?? [0, 0, 0])[i]}
-													onChange={(e) => {
-														const v = clampN(Number(e.target.value));
-														setGeo((prev) => {
-															const next = structuredClone(prev);
-															const sp = next.subparts?.[selectedSubpartIdx];
-															if (sp) {
-																const p = sp.pos ?? [0, 0, 0];
-																p[i] = v;
-																sp.pos = [...p] as [number, number, number];
-															}
-															return next;
-														});
-													}}
-													className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
-												/>
-											</label>
-										))}
-									</div>
-
-									{currentSubpart.template === "light_source" && (
-										<div className="grid grid-cols-2 gap-2 border-t border-stone-800 pt-2">
-											<label className="text-[11px] text-stone-400">
-												Light Type
-												<select
-													value={currentSubpart.templateArgs?.lightType ?? "point"}
-													onChange={(e) => {
-														const lt = e.target.value as PartCatalogLoaderTypes.LightEmitterKind;
-														setGeo((prev) => {
-															const next = structuredClone(prev);
-															const sp = next.subparts?.[selectedSubpartIdx];
-															if (sp) {
-																sp.templateArgs = { ...sp.templateArgs, lightType: lt };
-															}
-															return next;
-														});
-													}}
-													className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 text-stone-100"
-												>
-													<option value="point">point</option>
-													<option value="spot">spot</option>
-													<option value="directional">directional</option>
-												</select>
-											</label>
-											<label className="text-[11px] text-stone-400">
-												Emitter Watts
-												<input
-													type="number"
-													min={1}
-													value={currentSubpart.templateArgs?.watts ?? 60}
-													onChange={(e) => {
-														const w = Number(e.target.value) || 0;
-														setGeo((prev) => {
-															const next = structuredClone(prev);
-															const sp = next.subparts?.[selectedSubpartIdx];
-															if (sp) sp.templateArgs = { ...sp.templateArgs, watts: w };
-															return next;
-														});
-													}}
-													className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
-												/>
-											</label>
-											<label className="text-[11px] text-stone-400">
-												Dim Threshold (V)
-												<input
-													type="number"
-													min={0}
-													max={230}
-													value={currentSubpart.templateArgs?.dimThresholdV ?? 85}
-													onChange={(e) => {
-														const dv = Number(e.target.value) || 0;
-														setGeo((prev) => {
-															const next = structuredClone(prev);
-															const sp = next.subparts?.[selectedSubpartIdx];
-															if (sp) sp.templateArgs = { ...sp.templateArgs, dimThresholdV: dv };
-															return next;
-														});
-													}}
-													className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
-												/>
-											</label>
-											<label className="text-[11px] text-stone-400">
-												Color Hex
-												<input
-													type="color"
-													value={currentSubpart.templateArgs?.color ?? "#ffcf86"}
-													onChange={(e) => {
-														const col = e.target.value;
-														setGeo((prev) => {
-															const next = structuredClone(prev);
-															const sp = next.subparts?.[selectedSubpartIdx];
-															if (sp) sp.templateArgs = { ...sp.templateArgs, color: col };
-															return next;
-														});
-													}}
-													className="mt-0.5 h-7 w-full rounded border border-stone-600 bg-stone-900"
-												/>
-											</label>
-											<label className="flex items-center gap-2 text-[11px] text-stone-300">
-												<input
-													type="checkbox"
-													checked={Boolean(currentSubpart.templateArgs?.useInstalledBulb)}
-													onChange={(e) => {
-														const chk = e.target.checked;
-														setGeo((prev) => {
-															const next = structuredClone(prev);
-															const sp = next.subparts?.[selectedSubpartIdx];
-															if (sp) sp.templateArgs = { ...sp.templateArgs, useInstalledBulb: chk };
-															return next;
-														});
-													}}
-													className="h-3.5 w-3.5 accent-amber-500"
-												/>
-												<span>Use Installed Bulb</span>
-											</label>
-											<label className="flex items-center gap-2 text-[11px] text-stone-300">
-												<input
-													type="checkbox"
-													checked={currentSubpart.templateArgs?.flareEnabled !== false}
-													onChange={(e) => {
-														const chk = e.target.checked;
-														setGeo((prev) => {
-															const next = structuredClone(prev);
-															const sp = next.subparts?.[selectedSubpartIdx];
-															if (sp) sp.templateArgs = { ...sp.templateArgs, flareEnabled: chk };
-															return next;
-														});
-													}}
-													className="h-3.5 w-3.5 accent-amber-500"
-												/>
-												<span>Lens Flare Halo</span>
-											</label>
-										</div>
-									)}
-
-									{currentSubpart.template === "indicator_bulb" && (
-										<div className="grid grid-cols-2 gap-2 border-t border-stone-800 pt-2">
-											<label className="text-[11px] text-stone-400">
-												Off Color
-												<input
-													type="color"
-													value={currentSubpart.templateArgs?.offColor ?? "#402016"}
-													onChange={(e) => {
-														const c = e.target.value;
-														setGeo((prev) => {
-															const next = structuredClone(prev);
-															const sp = next.subparts?.[selectedSubpartIdx];
-															if (sp) sp.templateArgs = { ...sp.templateArgs, offColor: c };
-															return next;
-														});
-													}}
-													className="mt-0.5 h-7 w-full rounded border border-stone-600 bg-stone-900"
-												/>
-											</label>
-											<label className="text-[11px] text-stone-400">
-												On Color
-												<input
-													type="color"
-													value={currentSubpart.templateArgs?.onColor ?? "#ff6622"}
-													onChange={(e) => {
-														const c = e.target.value;
-														setGeo((prev) => {
-															const next = structuredClone(prev);
-															const sp = next.subparts?.[selectedSubpartIdx];
-															if (sp) sp.templateArgs = { ...sp.templateArgs, onColor: c };
-															return next;
-														});
-													}}
-													className="mt-0.5 h-7 w-full rounded border border-stone-600 bg-stone-900"
-												/>
-											</label>
-										</div>
-									)}
+											<option value="point">point</option>
+											<option value="spot">spot</option>
+											<option value="directional">directional</option>
+										</select>
+									</label>
+									<label className="text-[11px] text-stone-400">
+										Emitter Watts
+										<input
+											type="number"
+											min={1}
+											value={currentSubpart.templateArgs?.watts ?? 60}
+											onChange={(e) => {
+												const w = Number(e.target.value) || 0;
+												const path = primaryKey.slice(4);
+												setGeo((prev) => {
+													const next = structuredClone(prev);
+													const sp = getSubpartByPath(next.subparts, path);
+													if (sp) sp.templateArgs = { ...sp.templateArgs, watts: w };
+													return next;
+												});
+											}}
+											className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
+										/>
+									</label>
+									<label className="text-[11px] text-stone-400">
+										Dim Threshold (V)
+										<input
+											type="number"
+											min={0}
+											max={230}
+											value={currentSubpart.templateArgs?.dimThresholdV ?? 85}
+											onChange={(e) => {
+												const dv = Number(e.target.value) || 0;
+												const path = primaryKey.slice(4);
+												setGeo((prev) => {
+													const next = structuredClone(prev);
+													const sp = getSubpartByPath(next.subparts, path);
+													if (sp) sp.templateArgs = { ...sp.templateArgs, dimThresholdV: dv };
+													return next;
+												});
+											}}
+											className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
+										/>
+									</label>
+									<label className="text-[11px] text-stone-400">
+										Color Hex
+										<input
+											type="color"
+											value={currentSubpart.templateArgs?.color ?? "#ffcf86"}
+											onChange={(e) => {
+												const col = e.target.value;
+												const path = primaryKey.slice(4);
+												setGeo((prev) => {
+													const next = structuredClone(prev);
+													const sp = getSubpartByPath(next.subparts, path);
+													if (sp) sp.templateArgs = { ...sp.templateArgs, color: col };
+													return next;
+												});
+											}}
+											className="mt-0.5 h-7 w-full rounded border border-stone-600 bg-stone-900"
+										/>
+									</label>
+									<label className="flex items-center gap-2 text-[11px] text-stone-300">
+										<input
+											type="checkbox"
+											checked={Boolean(currentSubpart.templateArgs?.useInstalledBulb)}
+											onChange={(e) => {
+												const chk = e.target.checked;
+												const path = primaryKey.slice(4);
+												setGeo((prev) => {
+													const next = structuredClone(prev);
+													const sp = getSubpartByPath(next.subparts, path);
+													if (sp) sp.templateArgs = { ...sp.templateArgs, useInstalledBulb: chk };
+													return next;
+												});
+											}}
+											className="h-3.5 w-3.5 accent-amber-500"
+										/>
+										<span>Use Installed Bulb</span>
+									</label>
+									<label className="flex items-center gap-2 text-[11px] text-stone-300">
+										<input
+											type="checkbox"
+											checked={currentSubpart.templateArgs?.flareEnabled !== false}
+											onChange={(e) => {
+												const chk = e.target.checked;
+												const path = primaryKey.slice(4);
+												setGeo((prev) => {
+													const next = structuredClone(prev);
+													const sp = getSubpartByPath(next.subparts, path);
+													if (sp) sp.templateArgs = { ...sp.templateArgs, flareEnabled: chk };
+													return next;
+												});
+											}}
+											className="h-3.5 w-3.5 accent-amber-500"
+										/>
+										<span>Lens Flare Halo</span>
+									</label>
 								</div>
 							)}
 						</div>

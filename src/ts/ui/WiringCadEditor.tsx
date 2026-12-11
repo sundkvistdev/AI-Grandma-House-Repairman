@@ -1,9 +1,10 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { ElectricalCatalog } from "../simulation/ElectricalCatalog";
 import { ElectricalCatalogTypes } from "../simulation/ElectricalCatalogTypes";
 import { CircuitSolver } from "../simulation/CircuitSolver";
 import { CircuitSolverTypes } from "../simulation/CircuitSolverTypes";
 import { WireColorConventions } from "../simulation/WireColorConventions";
+import { KeybindManager } from "../input/KeybindManager";
 import {
 	Activity,
 	AlertTriangle,
@@ -455,16 +456,66 @@ export const WiringCadEditor: React.FC<WiringCadEditorProps> = ({
 
 	const pendingPin = pendingSourceId ? layout.pinMap.get(pendingSourceId) ?? null : null;
 
+	useEffect(() => {
+		const onCadKeyDown = (e: KeyboardEvent) => {
+			if (editingTagCableId) return;
+			const match = KeybindManager.resolveEvent(e, { groupId: "cad_wiring" });
+			if (match) {
+				const act = match.binding.action;
+				if (act === "cad_tool_wire") {
+					e.preventDefault();
+					e.stopImmediatePropagation();
+					setCadTool("wire");
+					return;
+				}
+				if (act === "cad_tool_probe") {
+					e.preventDefault();
+					e.stopImmediatePropagation();
+					setPendingSourceId(null);
+					setCadTool("probe");
+					return;
+				}
+				if (act === "cad_zoom_in") {
+					e.preventDefault();
+					e.stopImmediatePropagation();
+					setZoom((z) => Math.min(1.6, Number((z + 0.15).toFixed(2))));
+					return;
+				}
+				if (act === "cad_zoom_out") {
+					e.preventDefault();
+					e.stopImmediatePropagation();
+					setZoom((z) => Math.max(0.75, Number((z - 0.15).toFixed(2))));
+					return;
+				}
+				if (act === "cad_cancel_or_close") {
+					e.preventDefault();
+					e.stopImmediatePropagation();
+					if (pendingSourceId) {
+						setPendingSourceId(null);
+					} else {
+						onClose();
+					}
+					return;
+				}
+			}
+			// Also preserve V/W mnemonic hotkeys inside CAD editor
+			if (e.code === "KeyV") {
+				setPendingSourceId(null);
+				setCadTool("probe");
+			} else if (e.code === "KeyW") {
+				setCadTool("wire");
+			}
+		};
+		window.addEventListener("keydown", onCadKeyDown, true);
+		return () => window.removeEventListener("keydown", onCadKeyDown, true);
+	}, [editingTagCableId, pendingSourceId, onClose]);
+
 	return (
 		<div
 			className="fixed inset-0 z-50 flex flex-col bg-[#080d14] text-stone-100 select-none"
 			role="dialog"
 			aria-modal="true"
 			aria-label="Full-Screen CAD Connection Editor"
-			onKeyDown={(e) => {
-				if (e.code === "KeyV") setCadTool("probe");
-				if (e.code === "KeyW") setCadTool("wire");
-			}}
 		>
 			{/* Top CAD Engineering Toolbar */}
 			<header className="flex items-center justify-between gap-3 border-b border-slate-700/80 bg-[#0d141f] px-4 py-2.5 shadow-lg">
