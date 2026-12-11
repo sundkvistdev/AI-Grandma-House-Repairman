@@ -7,6 +7,8 @@ import { HouseMaterialPalette } from "./HouseMaterials";
 import { PartSubpartEngine } from "./PartSubpartEngine";
 import { PartSubpartEngineTypes } from "./PartSubpartEngineTypes";
 import { GraphicsSettingsTypes } from "../simulation/GraphicsSettingsTypes";
+import { PartSubpartUtils } from "../simulation/PartSubpartUtils";
+import { RotationDegreesUtils } from "../simulation/RotationDegreesUtils";
 
 export interface FixtureVisualHandle {
 	fixtureId: string;
@@ -19,7 +21,7 @@ export interface FixtureVisualHandle {
 	heatIndicatorMats: THREE.MeshStandardMaterial[];
 	subpartHandles: PartSubpartEngineTypes.SubpartRuntimeHandle[];
 	hitboxMesh: THREE.Mesh;
-	highlightRing: THREE.Mesh;
+	highlightBox: THREE.LineSegments;
 	partMeshes: THREE.Mesh[];
 }
 
@@ -107,8 +109,9 @@ function buildElementMesh(
 	if (el.pos) {
 		mesh.position.set(el.pos[0], el.pos[1], el.pos[2]);
 	}
-	if (el.rot) {
-		mesh.rotation.set(el.rot[0], el.rot[1], el.rot[2]);
+	const [rx, ry, rz] = RotationDegreesUtils.resolveEulerRadians(el.rotDeg, el.rot);
+	if (rx !== 0 || ry !== 0 || rz !== 0) {
+		mesh.rotation.set(rx, ry, rz);
 	}
 	if (el.renderOrder !== undefined) {
 		mesh.renderOrder = el.renderOrder;
@@ -179,6 +182,7 @@ export const FixtureMeshes = {
 	): FixtureVisualHandle {
 		const group = new THREE.Group();
 		group.position.set(fixture.position.x, fixture.position.y, fixture.position.z);
+		group.userData.routineTargetId = fixture.id;
 		orientGroupToNormal(group, fixture.normal);
 
 		const coverGroup = new THREE.Group();
@@ -297,22 +301,6 @@ export const FixtureMeshes = {
 			bulbGroup.visible = Boolean(fixture.installedBulb);
 		}
 
-		const ringInner = fixture.kind === "breaker" ? 0.29 : fixture.kind === "appliance" ? 0.42 : 0.145;
-		const ringOuter = fixture.kind === "breaker" ? 0.325 : fixture.kind === "appliance" ? 0.46 : 0.172;
-		const highlightRing = new THREE.Mesh(
-			new THREE.RingGeometry(ringInner, ringOuter, 32),
-			new THREE.MeshBasicMaterial({
-				color: 0x38bdf8,
-				side: THREE.DoubleSide,
-				transparent: true,
-				opacity: 0.9,
-				depthTest: true,
-			}),
-		);
-		highlightRing.position.z = 0.018;
-		highlightRing.visible = false;
-		group.add(highlightRing);
-
 		const hitboxSize = geoDef?.hitboxSize ?? (fixture.kind === "breaker" ? [0.5, 0.62, 0.22] : [0.24, 0.24, 0.34]);
 		const hitboxMesh = new THREE.Mesh(
 			new THREE.BoxGeometry(hitboxSize[0], hitboxSize[1], hitboxSize[2]),
@@ -322,6 +310,62 @@ export const FixtureMeshes = {
 		hitboxMesh.userData.fixtureId = fixture.id;
 		hitboxMesh.layers.set(1);
 		group.add(hitboxMesh);
+
+		const partMeta = ElectricalCatalog.getMetaForFixture(fixture);
+		const interactCfg = PartSubpartUtils.extractPartInteractableInfo(partMeta, geoDef);
+		const defaultOutlineHex = interactCfg?.outlineColor ?? "#ffffff";
+		if (interactCfg) {
+			hitboxMesh.userData.interactable = true;
+			hitboxMesh.userData.interactLabel = interactCfg.label ?? "";
+			hitboxMesh.userData.outlineColor = defaultOutlineHex;
+			hitboxMesh.userData.routineId = interactCfg.routineId;
+		} else {
+			hitboxMesh.userData.outlineColor = "#ffffff";
+		}
+
+		// Compute local-space bounding box around visible fixture geometry for crisp white raster hover outline
+		group.updateMatrixWorld(true);
+		const invGroupMat = new THREE.Matrix4().copy(group.matrixWorld).invert();
+		const localBounds = new THREE.Box3();
+		const tmpCorner = new THREE.Vector3();
+		let hasBounds = false;
+		const meshBox = new THREE.Box3();
+		for (const pm of partMeshes) {
+			if (pm.userData.isEditorOnlyProxy) continue;
+			pm.geometry.computeBoundingBox();
+			if (!pm.geometry.boundingBox) continue;
+			meshBox.copy(pm.geometry.boundingBox).applyMatrix4(pm.matrixWorld).applyMatrix4(invGroupMat);
+			localBounds.union(meshBox);
+			hasBounds = true;
+		}
+		if (!hasBounds) {
+			localBounds.setFromCenterAndSize(
+				tmpCorner.set(0, 0, hitboxSize[2] * 0.4),
+				new THREE.Vector3(hitboxSize[0], hitboxSize[1], hitboxSize[2]),
+			);
+		}
+		localBounds.expandByScalar(0.014);
+		const boundSize = new THREE.Vector3();
+		const boundCenter = new THREE.Vector3();
+		localBounds.getSize(boundSize);
+		localBounds.getCenter(boundCenter);
+
+		const highlightBox = new THREE.LineSegments(
+			new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)),
+			new THREE.LineBasicMaterial({
+				color: new THREE.Color(defaultOutlineHex),
+				transparent: true,
+				opacity: 0.96,
+			}),
+		);
+		highlightBox.position.copy(boundCenter);
+		highlightBox.scale.set(
+			Math.max(0.06, boundSize.x),
+			Math.max(0.06, boundSize.y),
+			Math.max(0.06, boundSize.z),
+		);
+		highlightBox.visible = false;
+		group.add(highlightBox);
 
 		return {
 			fixtureId: fixture.id,
@@ -334,15 +378,15 @@ export const FixtureMeshes = {
 			heatIndicatorMats,
 			subpartHandles,
 			hitboxMesh,
-			highlightRing,
+			highlightBox,
 			partMeshes,
 		};
 	},
 
-	setFixtureHovered(handle: FixtureVisualHandle, hovered: boolean, accentHex = 0x38bdf8): void {
-		handle.highlightRing.visible = hovered;
+	setFixtureHovered(handle: FixtureVisualHandle, hovered: boolean, accentHex = 0xffffff): void {
+		handle.highlightBox.visible = hovered;
 		if (hovered) {
-			(handle.highlightRing.material as THREE.MeshBasicMaterial).color.setHex(accentHex);
+			(handle.highlightBox.material as THREE.LineBasicMaterial).color.setHex(accentHex);
 		}
 	},
 

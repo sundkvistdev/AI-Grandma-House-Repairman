@@ -14,6 +14,7 @@ import { EditorCoreTypes } from "../../editor/EditorCoreTypes";
 import { EditorLayerUtils } from "../../editor/EditorLayerUtils";
 import { EditorGridHelper, PART_GRID_PRESETS } from "../../editor/EditorGridHelper";
 import { KeybindManager } from "../../input/KeybindManager";
+import { RotationDegreesUtils } from "../../simulation/RotationDegreesUtils";
 import { EditorLayerPanel } from "./EditorLayerPanel";
 import { EditorHierarchyItem, EditorHierarchyPanel } from "./EditorHierarchyPanel";
 import { EditorGridCameraBar } from "./EditorGridCameraBar";
@@ -222,6 +223,204 @@ function mapAllSubparts(
 	});
 }
 
+function getParentSubpartPath(pathStr: string): string {
+	const dot = pathStr.lastIndexOf(".");
+	return dot === -1 ? "" : pathStr.slice(0, dot);
+}
+
+function isAncestorOrSameSubPath(candidateParentPath: string, nodePath: string): boolean {
+	if (!candidateParentPath) return false;
+	return candidateParentPath === nodePath || candidateParentPath.startsWith(`${nodePath}.`);
+}
+
+function removeSubpartAtPath(
+	subparts: PartCatalogLoaderTypes.PartSubpartNode[] | undefined,
+	pathStr: string,
+): PartCatalogLoaderTypes.PartSubpartNode | null {
+	if (!subparts || !pathStr) return null;
+	const parts = pathStr.split(".").map((s) => Number(s));
+	const lastIdx = parts[parts.length - 1];
+	if (parts.length === 1) {
+		if (!Number.isInteger(lastIdx) || lastIdx < 0 || lastIdx >= subparts.length) return null;
+		const [removed] = subparts.splice(lastIdx, 1);
+		return removed ?? null;
+	}
+	const parentPath = parts.slice(0, -1).join(".");
+	const parent = getSubpartByPath(subparts, parentPath);
+	if (!parent?.children || !Number.isInteger(lastIdx) || lastIdx < 0 || lastIdx >= parent.children.length) {
+		return null;
+	}
+	const [removed] = parent.children.splice(lastIdx, 1);
+	return removed ?? null;
+}
+
+function insertSubpartAtParent(
+	geo: PartCatalogLoaderTypes.FixtureGeometryDefinition,
+	parentPath: string,
+	node: PartCatalogLoaderTypes.PartSubpartNode,
+): string {
+	if (!parentPath) {
+		geo.subparts = [...(geo.subparts ?? []), node];
+		return `${geo.subparts.length - 1}`;
+	}
+	const parent = getSubpartByPath(geo.subparts, parentPath);
+	if (!parent) {
+		geo.subparts = [...(geo.subparts ?? []), node];
+		return `${geo.subparts.length - 1}`;
+	}
+	parent.children = [...(parent.children ?? []), node];
+	return `${parentPath}.${parent.children.length - 1}`;
+}
+
+function listSubpartParentOptions(
+	subparts: PartCatalogLoaderTypes.PartSubpartNode[] | undefined,
+	excludeSubtreePath: string,
+): Array<{ path: string; label: string }> {
+	const opts: Array<{ path: string; label: string }> = [{ path: "", label: "Root (Part Origin)" }];
+	mapAllSubparts(subparts, (node, p) => {
+		if (isAncestorOrSameSubPath(p, excludeSubtreePath)) return;
+		const depth = p.split(".").length - 1;
+		const indent = "\u00A0\u00A0".repeat(depth);
+		opts.push({
+			path: p,
+			label: `${indent}[${node.template}] ${node.label ?? node.id ?? p}`,
+		});
+	});
+	return opts;
+}
+
+function createDefaultSubpartNode(
+	template: PartCatalogLoaderTypes.SubpartTemplateKind,
+	activeLayerId: string,
+	isLampBase: boolean,
+): PartCatalogLoaderTypes.PartSubpartNode {
+	const uid = Date.now().toString(36).slice(-4);
+	switch (template) {
+		case "empty":
+			return {
+				id: `pivot_${uid}`,
+				label: "Empty Pivot Group",
+				layerId: activeLayerId,
+				type: "subpart",
+				template: "empty",
+				pos: [0, 0, 0],
+				rotDeg: [0, 0, 0],
+				children: [],
+			};
+		case "collider":
+			return {
+				id: `col_${uid}`,
+				label: "Collider Volume",
+				layerId: "colliders",
+				type: "subpart",
+				template: "collider",
+				pos: [0, 0, 0.04],
+				rotDeg: [0, 0, 0],
+				templateArgs: {
+					size: [0.16, 0.16, 0.1],
+					colliderEnabled: true,
+				},
+			};
+		case "interactable":
+			return {
+				id: `act_${uid}`,
+				label: "Interactable Trigger",
+				layerId: activeLayerId,
+				type: "subpart",
+				template: "interactable",
+				pos: [0, 0, 0.05],
+				rotDeg: [0, 0, 0],
+				interactable: {
+					enabled: true,
+					label: "Interact",
+					outlineColor: "#ffffff",
+					routineId: "",
+				},
+				templateArgs: {
+					interactSize: [0.12, 0.12, 0.1],
+					interactLabel: "Interact",
+					outlineColor: "#ffffff",
+					routineId: "",
+				},
+			};
+		case "housing_panel":
+			return {
+				id: `panel_${uid}`,
+				label: "Housing Panel",
+				layerId: activeLayerId,
+				type: "subpart",
+				template: "housing_panel",
+				role: "base",
+				pos: [0, 0, 0.02],
+				rotDeg: [0, 0, 0],
+				templateArgs: {
+					shape: "box",
+					size: [0.14, 0.14, 0.025],
+					material: "plasticCheap",
+				},
+			};
+		case "light_source":
+			return {
+				id: `light_${uid}`,
+				label: "Light Source Emitter",
+				layerId: activeLayerId,
+				type: "subpart",
+				template: "light_source",
+				pos: [0, 0, 0.12],
+				rotDeg: [0, 0, 0],
+				signalBindingIn: "voltage",
+				templateArgs: {
+					lightType: "point",
+					watts: 60,
+					ratedVoltage: 230,
+					dimThresholdV: 85,
+					intensity: 14.5,
+					distance: 14,
+					color: "#ffcf86",
+					useInstalledBulb: isLampBase,
+					castShadow: true,
+					flareEnabled: true,
+					flareSize: 0.34,
+				},
+			};
+		case "rocker_switch":
+			return {
+				id: `rocker_${uid}`,
+				label: "Rocker Paddle",
+				layerId: activeLayerId,
+				type: "subpart",
+				template: "rocker_switch",
+				role: "cover",
+				pos: [0, 0, 0.03],
+				rotDeg: [0, 0, 0],
+				signalBindingOut: "is_on",
+				templateArgs: {
+					color: "#f2eee6",
+					bezelColor: "#262b34",
+					size: [0.056, 0.068, 0.02],
+					rockerIndex: 0,
+				},
+			};
+		default:
+			return {
+				id: `ind_${uid}`,
+				label: "Neon Indicator Bulb",
+				layerId: activeLayerId,
+				type: "subpart",
+				template: "indicator_bulb",
+				pos: [0, 0.04, 0.035],
+				rotDeg: [0, 0, 0],
+				signalBindingIn: "is_on",
+				templateArgs: {
+					offColor: "#402016",
+					onColor: "#ff6622",
+					radius: 0.014,
+					thresholdV: 110,
+				},
+			};
+	}
+}
+
 function getItemLayerId(
 	geo: PartCatalogLoaderTypes.FixtureGeometryDefinition,
 	key: string,
@@ -266,6 +465,8 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 	const [selectedKeys, setSelectedKeys] = useState<string[]>(initialFirstKey ? [initialFirstKey] : []);
 	const [lastClickedKey, setLastClickedKey] = useState<string | null>(initialFirstKey);
 	const [expandedSubPaths, setExpandedSubPaths] = useState<Record<string, boolean>>({});
+	const [childTemplateChoice, setChildTemplateChoice] =
+		useState<PartCatalogLoaderTypes.SubpartTemplateKind>("indicator_bulb");
 	const [selectionMode, setSelectionMode] = useState<EditorCoreTypes.EditorSelectionMode>("click");
 	const [marqueeRect, setMarqueeRect] = useState<{
 		left: number;
@@ -495,17 +696,18 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 					clampN(obj.position.y),
 					clampN(obj.position.z),
 				];
-				const r: [number, number, number] = [
-					clampN(obj.rotation.x),
-					clampN(obj.rotation.y),
-					clampN(obj.rotation.z),
-				];
+				const rotDeg = RotationDegreesUtils.radTupleToDegTuple([
+					obj.rotation.x,
+					obj.rotation.y,
+					obj.rotation.z,
+				]);
 				if (k.startsWith("el:")) {
 					const idx = Number(k.slice(3));
 					const el = next.elements[idx];
 					if (el) {
 						el.pos = p;
-						el.rot = r;
+						el.rotDeg = rotDeg;
+						delete el.rot;
 						if (
 							el.size &&
 							(Math.abs(obj.scale.x - 1) > 1e-3 ||
@@ -524,7 +726,8 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 					const sub = getSubpartByPath(next.subparts, k.slice(4));
 					if (sub) {
 						sub.pos = p;
-						sub.rot = r;
+						sub.rotDeg = rotDeg;
+						delete sub.rot;
 						if (
 							Math.abs(obj.scale.x - 1) > 1e-3 ||
 							Math.abs(obj.scale.y - 1) > 1e-3 ||
@@ -649,11 +852,11 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 			}
 			setLiveTransformReadout({
 				pos: [clampN(attached.position.x), clampN(attached.position.y), clampN(attached.position.z)],
-				rotDeg: [
-					Math.round(THREE.MathUtils.radToDeg(attached.rotation.x)),
-					Math.round(THREE.MathUtils.radToDeg(attached.rotation.y)),
-					Math.round(THREE.MathUtils.radToDeg(attached.rotation.z)),
-				],
+				rotDeg: RotationDegreesUtils.radTupleToDegTuple([
+					attached.rotation.x,
+					attached.rotation.y,
+					attached.rotation.z,
+				]),
 				activeAxis: transform.axis,
 				dragging: true,
 			});
@@ -1090,16 +1293,14 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 					}
 				} else if (k.startsWith("sub:")) {
 					const path = k.slice(4);
-					if (!path.includes(".")) {
-						const idx = Number(path);
-						const src = next.subparts?.[idx];
-						if (src) {
-							const copy = structuredClone(src);
-							copy.id = `${src.id ?? "sub"}_dup`;
-							copy.pos = [clampN((copy.pos?.[0] ?? 0) + 0.03), copy.pos?.[1] ?? 0, copy.pos?.[2] ?? 0];
-							next.subparts = [...(next.subparts ?? []), copy];
-							addedKeys.push(`sub:${next.subparts.length - 1}`);
-						}
+					const src = getSubpartByPath(next.subparts, path);
+					if (src) {
+						const copy = structuredClone(src);
+						copy.id = `${src.id ?? "sub"}_dup`;
+						copy.pos = [clampN((copy.pos?.[0] ?? 0) + 0.03), copy.pos?.[1] ?? 0, copy.pos?.[2] ?? 0];
+						const parentPath = getParentSubpartPath(path);
+						const newPath = insertSubpartAtParent(next, parentPath, copy);
+						addedKeys.push(`sub:${newPath}`);
 					}
 				}
 			}
@@ -1115,23 +1316,30 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 	const handleDeleteSelected = useCallback(() => {
 		if (selectedKeysRef.current.length === 0) return;
 		const elIdxs: number[] = [];
-		const topSubIdxs: number[] = [];
+		const subPaths: string[] = [];
 		for (const k of selectedKeysRef.current) {
 			const lId = getItemLayerId(geoRef.current, k, layersRef.current);
 			if (layersRef.current.find((l) => l.id === lId)?.locked) continue;
 			if (k.startsWith("el:")) elIdxs.push(Number(k.slice(3)));
-			else if (k.startsWith("sub:") && !k.slice(4).includes(".")) topSubIdxs.push(Number(k.slice(4)));
+			else if (k.startsWith("sub:")) subPaths.push(k.slice(4));
 		}
-		if (elIdxs.length === 0 && topSubIdxs.length === 0) return;
+		if (elIdxs.length === 0 && subPaths.length === 0) return;
+		subPaths.sort((a, b) => {
+			const pa = a.split(".").map(Number);
+			const pb = b.split(".").map(Number);
+			if (pb.length !== pa.length) return pb.length - pa.length;
+			for (let i = 0; i < pa.length; i++) {
+				if (pb[i] !== pa[i]) return pb[i] - pa[i];
+			}
+			return 0;
+		});
 		setGeo((prev) => {
 			const next = structuredClone(prev);
 			for (const i of elIdxs.sort((a, b) => b - a)) {
 				next.elements.splice(i, 1);
 			}
-			if (next.subparts) {
-				for (const i of topSubIdxs.sort((a, b) => b - a)) {
-					next.subparts.splice(i, 1);
-				}
+			for (const sp of subPaths) {
+				removeSubpartAtPath(next.subparts, sp);
 			}
 			return next;
 		});
@@ -1317,64 +1525,7 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 	};
 
 	const handleAddSubpart = (template: PartCatalogLoaderTypes.SubpartTemplateKind) => {
-		const node: PartCatalogLoaderTypes.PartSubpartNode =
-			template === "light_source"
-				? {
-						id: `light_${Date.now().toString(36).slice(-4)}`,
-						label: "Light Source Emitter",
-						layerId: activeLayerId,
-						type: "subpart",
-						template: "light_source",
-						pos: [0, 0, 0.12],
-						signalBindingIn: "voltage",
-						templateArgs: {
-							lightType: "point",
-							watts: 60,
-							ratedVoltage: 230,
-							dimThresholdV: 85,
-							intensity: 14.5,
-							distance: 14,
-							color: "#ffcf86",
-							useInstalledBulb: meta.kind === "lamp_base",
-							castShadow: true,
-							flareEnabled: true,
-							flareSize: 0.34,
-						},
-					}
-				: template === "rocker_switch"
-					? {
-							id: `rocker_${Date.now().toString(36).slice(-4)}`,
-							label: "Rocker Paddle",
-							layerId: activeLayerId,
-							type: "subpart",
-							template: "rocker_switch",
-							role: "cover",
-							pos: [0, 0, 0.03],
-							signalBindingOut: "is_on",
-							templateArgs: {
-								color: "#f2eee6",
-								bezelColor: "#262b34",
-								size: [0.056, 0.068, 0.02],
-								rockerIndex: 0,
-							},
-						}
-					: {
-							id: `ind_${Date.now().toString(36).slice(-4)}`,
-							label: "Neon Indicator Bulb",
-							layerId: activeLayerId,
-							type: "subpart",
-							template: "indicator_bulb",
-							pos: [0, 0.04, 0.035],
-							signalBindingIn: "is_on",
-							templateArgs: {
-								offColor: "#402016",
-								onColor: "#ff6622",
-								radius: 0.014,
-								thresholdV: 110,
-							},
-						};
-
-		// Add as child if a subpart is selected and user chooses nested? Default root; keep easy root add + optional child button in inspector!
+		const node = createDefaultSubpartNode(template, activeLayerId, meta.kind === "lamp_base");
 		const nextIdx = (geo.subparts ?? []).length;
 		setGeo((prev) => ({ ...prev, subparts: [...(prev.subparts ?? []), node] }));
 		const k = `sub:${nextIdx}`;
@@ -1636,13 +1787,31 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 					{/* Quick Add Row */}
 					<div className="flex flex-wrap items-center gap-1 rounded border border-stone-800 bg-[#0b0e14] p-1.5 text-[11px]">
 						<span className="px-1 font-bold text-stone-400">+Subpart:</span>
-						{(["light_source", "rocker_switch", "indicator_bulb"] as const).map((tpl) => (
+						{(
+							[
+								"empty",
+								"light_source",
+								"rocker_switch",
+								"indicator_bulb",
+								"housing_panel",
+								"collider",
+								"interactable",
+							] as const
+						).map((tpl) => (
 							<button
 								key={tpl}
 								type="button"
 								data-testid={`btn-add-subpart-${tpl}`}
 								onClick={() => handleAddSubpart(tpl)}
-								className="inline-flex items-center gap-0.5 rounded bg-sky-700 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-sky-600"
+								className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+									tpl === "empty"
+										? "bg-cyan-700 text-white hover:bg-cyan-600"
+										: tpl === "collider"
+											? "bg-emerald-700 text-white hover:bg-emerald-600"
+											: tpl === "interactable"
+												? "bg-amber-600 text-stone-950 hover:bg-amber-500"
+												: "bg-sky-700 text-white hover:bg-sky-600"
+								}`}
 							>
 								<Plus className="h-3 w-3" />
 								<span>{tpl}</span>
@@ -1932,6 +2101,136 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 								/>
 								<span>Conductive Metal Chassis (Requires PE Earth)</span>
 							</label>
+
+							{/* Part-Level Interactable Settings */}
+							<div className="space-y-1.5 rounded border border-stone-700 bg-stone-900/50 p-2">
+								<label className="flex items-center justify-between text-[11px] font-semibold text-stone-200">
+									<span>Part Interactable Component</span>
+									<input
+										type="checkbox"
+										checked={Boolean(meta.interactable?.enabled)}
+										onChange={(e) =>
+											setMeta({
+												...meta,
+												interactable: e.target.checked
+													? {
+															enabled: true,
+															label: meta.interactable?.label ?? meta.name,
+															outlineColor: meta.interactable?.outlineColor ?? "#ffffff",
+															routineId: meta.interactable?.routineId ?? "",
+														}
+													: { ...(meta.interactable ?? {}), enabled: false },
+											})
+										}
+										className="h-3.5 w-3.5 accent-amber-500"
+									/>
+								</label>
+								{meta.interactable?.enabled && (
+									<div className="grid grid-cols-2 gap-1.5">
+										<label className="text-[10px] text-stone-400">
+											Hover Label
+											<input
+												type="text"
+												value={meta.interactable.label ?? ""}
+												onChange={(e) =>
+													setMeta({
+														...meta,
+														interactable: { ...meta.interactable!, label: e.target.value },
+													})
+												}
+												className="mt-0.5 w-full rounded border border-stone-700 bg-stone-950 px-1.5 py-0.5 text-[10px] text-stone-100"
+											/>
+										</label>
+										<label className="text-[10px] text-stone-400">
+											Routine ID
+											<input
+												type="text"
+												value={meta.interactable.routineId ?? ""}
+												onChange={(e) =>
+													setMeta({
+														...meta,
+														interactable: { ...meta.interactable!, routineId: e.target.value },
+													})
+												}
+												className="mt-0.5 w-full rounded border border-stone-700 bg-stone-950 px-1.5 py-0.5 font-mono text-[10px] text-stone-100"
+											/>
+										</label>
+									</div>
+								)}
+							</div>
+
+							{/* Part Colliders Array */}
+							<div className="space-y-1.5 rounded border border-emerald-500/30 bg-emerald-950/20 p-2">
+								<div className="flex items-center justify-between">
+									<span className="text-[11px] font-semibold text-emerald-300">
+										Part Colliders ({(geo.colliders ?? []).length})
+									</span>
+									<button
+										type="button"
+										onClick={() =>
+											setGeo((prev) => ({
+												...prev,
+												colliders: [
+													...(prev.colliders ?? []),
+													{
+														id: `part_col_${Date.now().toString(36).slice(-4)}`,
+														pos: [0, 0, 0.05],
+														size: [0.24, 0.24, 0.16],
+														rotDeg: [0, 0, 0],
+														enabled: true,
+													},
+												],
+											}))
+										}
+										className="rounded bg-emerald-700 px-2 py-0.5 text-[10px] font-semibold text-white hover:bg-emerald-600"
+									>
+										+ Collider
+									</button>
+								</div>
+								{(geo.colliders ?? []).map((col, cIdx) => (
+									<div key={col.id ?? cIdx} className="space-y-1 rounded border border-stone-800 bg-stone-950/70 p-1.5">
+										<div className="flex items-center justify-between gap-2">
+											<span className="font-mono text-[10px] text-emerald-200">{col.id ?? `col_${cIdx}`}</span>
+											<button
+												type="button"
+												onClick={() =>
+													setGeo((prev) => ({
+														...prev,
+														colliders: (prev.colliders ?? []).filter((_, idx) => idx !== cIdx),
+													}))
+												}
+												className="text-[10px] text-rose-400 hover:text-rose-200"
+											>
+												Remove
+											</button>
+										</div>
+										<div className="grid grid-cols-3 gap-1">
+											{(["W", "H", "D"] as const).map((lbl, i) => (
+												<label key={lbl} className="text-[10px] text-stone-400">
+													{lbl}
+													<input
+														type="number"
+														step={0.02}
+														min={0.02}
+														value={col.size[i]}
+														onChange={(e) => {
+															const sz: [number, number, number] = [...col.size] as [number, number, number];
+															sz[i] = Math.max(0.02, clampN(Number(e.target.value), 0.1));
+															setGeo((prev) => ({
+																...prev,
+																colliders: (prev.colliders ?? []).map((c, idx) =>
+																	idx === cIdx ? { ...c, size: sz } : c,
+																),
+															}));
+														}}
+														className="mt-0.5 w-full rounded border border-stone-700 bg-stone-900 px-1 py-0.5 font-mono text-[10px] text-stone-100"
+													/>
+												</label>
+											))}
+										</div>
+									</div>
+								))}
+							</div>
 						</div>
 					)}
 
@@ -1940,6 +2239,42 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 						<div className="space-y-2 rounded border border-stone-800 bg-[#0b0e14] p-2.5 text-xs">
 							<div className="font-bold text-amber-200">
 								Mesh Element: {currentElement.label ?? currentElement.id ?? primaryKey}
+							</div>
+							<div className="grid grid-cols-2 gap-1.5">
+								<label className="text-[11px] text-stone-400">
+									ID (Routine Target)
+									<input
+										type="text"
+										value={currentElement.id ?? ""}
+										onChange={(e) => {
+											const idx = Number(primaryKey.slice(3));
+											const val = e.target.value;
+											setGeo((prev) => {
+												const next = structuredClone(prev);
+												if (next.elements[idx]) next.elements[idx].id = val;
+												return next;
+											});
+										}}
+										className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
+									/>
+								</label>
+								<label className="text-[11px] text-stone-400">
+									Label
+									<input
+										type="text"
+										value={currentElement.label ?? ""}
+										onChange={(e) => {
+											const idx = Number(primaryKey.slice(3));
+											const val = e.target.value;
+											setGeo((prev) => {
+												const next = structuredClone(prev);
+												if (next.elements[idx]) next.elements[idx].label = val;
+												return next;
+											});
+										}}
+										className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 text-stone-100"
+									/>
+								</label>
 							</div>
 							<div className="grid grid-cols-3 gap-1.5">
 								<label className="text-[11px] text-stone-400">
@@ -2027,43 +2362,169 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 									</label>
 								))}
 							</div>
+							<div className="grid grid-cols-3 gap-1.5">
+								{(() => {
+									const elRotDeg = RotationDegreesUtils.resolveEulerDegrees(
+										currentElement.rotDeg,
+										currentElement.rot,
+									);
+									return (["X°", "Y°", "Z°"] as const).map((lbl, i) => (
+										<label key={lbl} className="text-[11px] text-stone-400">
+											Rot {lbl}
+											<input
+												type="number"
+												step={5}
+												data-testid={`part-el-rot-${i}`}
+												value={elRotDeg[i]}
+												onChange={(e) => {
+													const idx = Number(primaryKey.slice(3));
+													const nextDeg: [number, number, number] = [...elRotDeg] as [
+														number,
+														number,
+														number,
+													];
+													nextDeg[i] = RotationDegreesUtils.roundDeg(Number(e.target.value) || 0);
+													setGeo((prev) => {
+														const next = structuredClone(prev);
+														if (next.elements[idx]) {
+															next.elements[idx].rotDeg = nextDeg;
+															delete next.elements[idx].rot;
+														}
+														return next;
+													});
+												}}
+												className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
+											/>
+										</label>
+									));
+								})()}
+							</div>
 						</div>
 					)}
 
 					{inspectorTab !== "meta" && currentSubpart && primaryKey && (
 						<div className="space-y-2 rounded border border-stone-800 bg-[#0b0e14] p-2.5 text-xs">
-							<div className="flex items-center justify-between">
+							<div className="flex flex-wrap items-center justify-between gap-1.5">
 								<span className="font-bold text-lime-200">
 									Subpart ({currentSubpart.template}): {primaryKey}
 								</span>
-								<button
-									type="button"
-									onClick={() => {
-										const path = primaryKey.slice(4);
-										const childNode: PartCatalogLoaderTypes.PartSubpartNode = {
-											id: `ind_child_${Date.now().toString(36).slice(-4)}`,
-											label: "Child Indicator Bulb",
-											layerId: activeLayerId,
-											type: "subpart",
-											template: "indicator_bulb",
-											pos: [0, 0.03, 0.01],
-											signalBindingIn: "is_on",
-											templateArgs: { offColor: "#402016", onColor: "#ff6622", radius: 0.01 },
-										};
+								<div className="flex items-center gap-1">
+									<select
+										data-testid="part-child-template-select"
+										value={childTemplateChoice}
+										onChange={(e) =>
+											setChildTemplateChoice(e.target.value as PartCatalogLoaderTypes.SubpartTemplateKind)
+										}
+										className="rounded border border-stone-600 bg-stone-900 px-1 py-0.5 text-[10px] text-stone-100"
+									>
+										<option value="empty">empty (pivot)</option>
+										<option value="rocker_switch">rocker_switch</option>
+										<option value="indicator_bulb">indicator_bulb</option>
+										<option value="light_source">light_source</option>
+										<option value="housing_panel">housing_panel</option>
+										<option value="collider">collider</option>
+										<option value="interactable">interactable</option>
+									</select>
+									<button
+										type="button"
+										data-testid="btn-add-child-node"
+										onClick={() => {
+											const path = primaryKey.slice(4);
+											const childNode = createDefaultSubpartNode(
+												childTemplateChoice,
+												activeLayerId,
+												meta.kind === "lamp_base",
+											);
+											let newChildKey = "";
+											setGeo((prev) => {
+												const next = structuredClone(prev);
+												const childPath = insertSubpartAtParent(next, path, childNode);
+												newChildKey = `sub:${childPath}`;
+												return next;
+											});
+											setExpandedSubPaths((prev) => ({ ...prev, [primaryKey]: true }));
+											if (newChildKey) {
+												setPrimaryKey(newChildKey);
+												setSelectedKeys([newChildKey]);
+											}
+										}}
+										className="rounded border border-sky-500/40 bg-sky-950/70 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200 hover:bg-sky-900"
+									>
+										+ Child Node
+									</button>
+								</div>
+							</div>
+
+							<div className="grid grid-cols-2 gap-1.5">
+								<label className="text-[11px] text-stone-400">
+									ID (Routine Target)
+									<input
+										type="text"
+										value={currentSubpart.id ?? ""}
+										onChange={(e) => {
+											const val = e.target.value;
+											const path = primaryKey.slice(4);
+											setGeo((prev) => {
+												const next = structuredClone(prev);
+												const sp = getSubpartByPath(next.subparts, path);
+												if (sp) sp.id = val || undefined;
+												return next;
+											});
+										}}
+										className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
+									/>
+								</label>
+								<label className="text-[11px] text-stone-400">
+									Label
+									<input
+										type="text"
+										value={currentSubpart.label ?? ""}
+										onChange={(e) => {
+											const val = e.target.value;
+											const path = primaryKey.slice(4);
+											setGeo((prev) => {
+												const next = structuredClone(prev);
+												const sp = getSubpartByPath(next.subparts, path);
+												if (sp) sp.label = val || undefined;
+												return next;
+											});
+										}}
+										className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 text-stone-100"
+									/>
+								</label>
+							</div>
+
+							<label className="block text-[11px] text-stone-400">
+								Parent Node (Reparent under Empty Pivot or Root)
+								<select
+									data-testid="part-subpart-parent-select"
+									value={getParentSubpartPath(primaryKey.slice(4))}
+									onChange={(e) => {
+										const oldPath = primaryKey.slice(4);
+										const newParentPath = e.target.value;
+										let resolvedNewKey = primaryKey;
 										setGeo((prev) => {
 											const next = structuredClone(prev);
-											const parent = getSubpartByPath(next.subparts, path);
-											if (parent) {
-												parent.children = [...(parent.children ?? []), childNode];
-											}
+											const moved = removeSubpartAtPath(next.subparts, oldPath);
+											if (!moved) return prev;
+											const np = insertSubpartAtParent(next, newParentPath, moved);
+											resolvedNewKey = `sub:${np}`;
 											return next;
 										});
+										setPrimaryKey(resolvedNewKey);
+										setSelectedKeys([resolvedNewKey]);
+										setStatusMsg(`Reparented node to ${newParentPath || "Root"}.`);
 									}}
-									className="rounded border border-sky-500/40 bg-sky-950/70 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200 hover:bg-sky-900"
+									className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
 								>
-									+ Child Node
-								</button>
-							</div>
+									{listSubpartParentOptions(geo.subparts, primaryKey.slice(4)).map((opt) => (
+										<option key={opt.path || "root"} value={opt.path}>
+											{opt.label}
+										</option>
+									))}
+								</select>
+							</label>
+
 							<div className="grid grid-cols-3 gap-2">
 								<label className="text-[11px] text-stone-400">
 									Layer
@@ -2145,6 +2606,184 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 									</label>
 								))}
 							</div>
+							<div className="grid grid-cols-3 gap-1.5">
+								{(() => {
+									const subRotDeg = RotationDegreesUtils.resolveEulerDegrees(
+										currentSubpart.rotDeg,
+										currentSubpart.rot,
+									);
+									return (["X°", "Y°", "Z°"] as const).map((lbl, i) => (
+										<label key={lbl} className="text-[11px] text-stone-400">
+											Rot {lbl}
+											<input
+												type="number"
+												step={5}
+												data-testid={`part-sub-rot-${i}`}
+												value={subRotDeg[i]}
+												onChange={(e) => {
+													const path = primaryKey.slice(4);
+													const nextDeg: [number, number, number] = [...subRotDeg] as [
+														number,
+														number,
+														number,
+													];
+													nextDeg[i] = RotationDegreesUtils.roundDeg(Number(e.target.value) || 0);
+													setGeo((prev) => {
+														const next = structuredClone(prev);
+														const sp = getSubpartByPath(next.subparts, path);
+														if (sp) {
+															sp.rotDeg = nextDeg;
+															delete sp.rot;
+														}
+														return next;
+													});
+												}}
+												className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
+											/>
+										</label>
+									));
+								})()}
+							</div>
+
+							{currentSubpart.template === "empty" && (
+								<div className="rounded border border-cyan-500/30 bg-cyan-950/30 p-2 text-[10px] text-cyan-200">
+									Empty pivot transform group. Place child subparts under this node (via Parent Node or + Child Node) to offset their rotation origin.
+								</div>
+							)}
+
+							{currentSubpart.template === "collider" && (
+								<div className="space-y-1.5 border-t border-stone-800 pt-2">
+									<div className="grid grid-cols-3 gap-1.5">
+										{(["Size W", "Size H", "Size D"] as const).map((lbl, i) => (
+											<label key={lbl} className="text-[10px] text-stone-400">
+												{lbl}
+												<input
+													type="number"
+													step={0.01}
+													min={0.02}
+													value={(currentSubpart.templateArgs?.size ?? [0.16, 0.16, 0.1])[i]}
+													onChange={(e) => {
+														const path = primaryKey.slice(4);
+														const val = Math.max(0.02, clampN(Number(e.target.value), 0.1));
+														setGeo((prev) => {
+															const next = structuredClone(prev);
+															const sp = getSubpartByPath(next.subparts, path);
+															if (sp) {
+																const sz: [number, number, number] = [
+																	...(sp.templateArgs?.size ?? [0.16, 0.16, 0.1]),
+																] as [number, number, number];
+																sz[i] = val;
+																sp.templateArgs = { ...sp.templateArgs, size: sz };
+															}
+															return next;
+														});
+													}}
+													className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
+												/>
+											</label>
+										))}
+									</div>
+									<label className="flex items-center gap-2 text-[11px] text-stone-300">
+										<input
+											type="checkbox"
+											checked={currentSubpart.templateArgs?.colliderEnabled !== false}
+											onChange={(e) => {
+												const chk = e.target.checked;
+												const path = primaryKey.slice(4);
+												setGeo((prev) => {
+													const next = structuredClone(prev);
+													const sp = getSubpartByPath(next.subparts, path);
+													if (sp) sp.templateArgs = { ...sp.templateArgs, colliderEnabled: chk };
+													return next;
+												});
+											}}
+											className="h-3.5 w-3.5 accent-emerald-500"
+										/>
+										<span>Collider Active in Gameplay</span>
+									</label>
+								</div>
+							)}
+
+							{currentSubpart.template === "housing_panel" && (
+								<div className="space-y-1.5 border-t border-stone-800 pt-2">
+									<div className="grid grid-cols-2 gap-1.5">
+										<label className="text-[10px] text-stone-400">
+											Shape
+											<select
+												value={currentSubpart.templateArgs?.shape ?? "box"}
+												onChange={(e) => {
+													const sh = e.target.value as "box" | "cylinder" | "dome";
+													const path = primaryKey.slice(4);
+													setGeo((prev) => {
+														const next = structuredClone(prev);
+														const sp = getSubpartByPath(next.subparts, path);
+														if (sp) sp.templateArgs = { ...sp.templateArgs, shape: sh };
+														return next;
+													});
+												}}
+												className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 text-stone-100"
+											>
+												<option value="box">box</option>
+												<option value="cylinder">cylinder</option>
+												<option value="dome">dome</option>
+											</select>
+										</label>
+										<label className="text-[10px] text-stone-400">
+											Material
+											<select
+												value={currentSubpart.templateArgs?.material ?? "plasticCheap"}
+												onChange={(e) => {
+													const mat = e.target.value;
+													const path = primaryKey.slice(4);
+													setGeo((prev) => {
+														const next = structuredClone(prev);
+														const sp = getSubpartByPath(next.subparts, path);
+														if (sp) sp.templateArgs = { ...sp.templateArgs, material: mat };
+														return next;
+													});
+												}}
+												className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 text-stone-100"
+											>
+												{PART_MATERIALS.map((m) => (
+													<option key={m} value={m}>
+														{m}
+													</option>
+												))}
+											</select>
+										</label>
+									</div>
+									<div className="grid grid-cols-3 gap-1.5">
+										{(["W", "H", "D"] as const).map((lbl, i) => (
+											<label key={lbl} className="text-[10px] text-stone-400">
+												Size {lbl}
+												<input
+													type="number"
+													step={0.01}
+													min={0.01}
+													value={(currentSubpart.templateArgs?.size ?? [0.14, 0.14, 0.025])[i]}
+													onChange={(e) => {
+														const path = primaryKey.slice(4);
+														const val = Math.max(0.01, clampN(Number(e.target.value), 0.05));
+														setGeo((prev) => {
+															const next = structuredClone(prev);
+															const sp = getSubpartByPath(next.subparts, path);
+															if (sp) {
+																const sz: [number, number, number] = [
+																	...(sp.templateArgs?.size ?? [0.14, 0.14, 0.025]),
+																] as [number, number, number];
+																sz[i] = val;
+																sp.templateArgs = { ...sp.templateArgs, size: sz };
+															}
+															return next;
+														});
+													}}
+													className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
+												/>
+											</label>
+										))}
+									</div>
+								</div>
+							)}
 
 							{currentSubpart.template === "light_source" && (
 								<div className="grid grid-cols-2 gap-2 border-t border-stone-800 pt-2">
@@ -2264,6 +2903,114 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 									</label>
 								</div>
 							)}
+
+							{/* Interactable Flag & Routine Binding */}
+							<div className="space-y-1.5 border-t border-stone-800 pt-2">
+								<label className="flex items-center justify-between text-[11px] font-semibold text-stone-200">
+									<span>Interactable Tag / Routine</span>
+									<input
+										type="checkbox"
+										checked={
+											currentSubpart.template === "interactable" ||
+											Boolean(currentSubpart.interactable?.enabled)
+										}
+										onChange={(e) => {
+											const chk = e.target.checked;
+											const path = primaryKey.slice(4);
+											setGeo((prev) => {
+												const next = structuredClone(prev);
+												const sp = getSubpartByPath(next.subparts, path);
+												if (sp) {
+													sp.interactable = chk
+														? {
+																enabled: true,
+																label:
+																	sp.interactable?.label ??
+																	sp.templateArgs?.interactLabel ??
+																	sp.label ??
+																	"Interact",
+																outlineColor:
+																	sp.interactable?.outlineColor ??
+																	sp.templateArgs?.outlineColor ??
+																	"#ffffff",
+																routineId:
+																	sp.interactable?.routineId ?? sp.templateArgs?.routineId ?? "",
+															}
+														: { ...(sp.interactable ?? {}), enabled: false };
+												}
+												return next;
+											});
+										}}
+										className="h-3.5 w-3.5 accent-amber-500"
+									/>
+								</label>
+								{(currentSubpart.template === "interactable" || currentSubpart.interactable?.enabled) && (
+									<div className="grid grid-cols-2 gap-1.5">
+										<label className="text-[10px] text-stone-400">
+											Crosshair Label
+											<input
+												type="text"
+												value={
+													currentSubpart.interactable?.label ??
+													currentSubpart.templateArgs?.interactLabel ??
+													""
+												}
+												onChange={(e) => {
+													const val = e.target.value;
+													const path = primaryKey.slice(4);
+													setGeo((prev) => {
+														const next = structuredClone(prev);
+														const sp = getSubpartByPath(next.subparts, path);
+														if (sp) {
+															sp.interactable = {
+																enabled: true,
+																...sp.interactable,
+																label: val,
+															};
+															if (sp.template === "interactable") {
+																sp.templateArgs = { ...sp.templateArgs, interactLabel: val };
+															}
+														}
+														return next;
+													});
+												}}
+												className="mt-0.5 w-full rounded border border-stone-700 bg-stone-950 px-1.5 py-0.5 text-[10px] text-stone-100"
+											/>
+										</label>
+										<label className="text-[10px] text-stone-400">
+											Routine ID
+											<input
+												type="text"
+												value={
+													currentSubpart.interactable?.routineId ??
+													currentSubpart.templateArgs?.routineId ??
+													""
+												}
+												onChange={(e) => {
+													const val = e.target.value;
+													const path = primaryKey.slice(4);
+													setGeo((prev) => {
+														const next = structuredClone(prev);
+														const sp = getSubpartByPath(next.subparts, path);
+														if (sp) {
+															sp.interactable = {
+																enabled: true,
+																...sp.interactable,
+																routineId: val,
+															};
+															if (sp.template === "interactable") {
+																sp.templateArgs = { ...sp.templateArgs, routineId: val };
+															}
+														}
+														return next;
+													});
+												}}
+												className="mt-0.5 w-full rounded border border-stone-700 bg-stone-950 px-1.5 py-0.5 font-mono text-[10px] text-stone-100"
+											/>
+										</label>
+									</div>
+								)}
+							</div>
 						</div>
 					)}
 				</div>

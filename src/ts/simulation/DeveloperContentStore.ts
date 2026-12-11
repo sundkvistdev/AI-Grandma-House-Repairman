@@ -2,6 +2,7 @@ import { DeveloperContentStoreTypes } from "./DeveloperContentStoreTypes";
 import { HouseLoaderTypes } from "./HouseLoaderTypes";
 import { MissionCatalogTypes } from "./MissionCatalogTypes";
 import { PartCatalogLoaderTypes } from "./PartCatalogLoaderTypes";
+import { RoutineSystemTypes } from "./RoutineSystemTypes";
 
 const CUSTOM_CONTENT_KEY = "ghr_developer_custom_content_v1";
 
@@ -11,6 +12,7 @@ function createEmptyBundle(): DeveloperContentStoreTypes.StoredCustomBundle {
 		parts: {},
 		houses: {},
 		missions: {},
+		routines: {},
 	};
 }
 
@@ -31,6 +33,7 @@ export const DeveloperContentStore = {
 						parts: parsed.parts ?? {},
 						houses: parsed.houses ?? {},
 						missions: parsed.missions ?? {},
+						routines: parsed.routines ?? {},
 					};
 				}
 			}
@@ -102,12 +105,30 @@ export const DeveloperContentStore = {
 		DeveloperContentStore.saveBundle(bundle);
 	},
 
+	saveCustomRoutine(routine: RoutineSystemTypes.SubroutineDefinition): void {
+		const bundle = DeveloperContentStore.loadBundle();
+		if (!bundle.routines) {
+			bundle.routines = {};
+		}
+		bundle.routines[routine.id] = structuredClone({ ...routine, isCustom: true });
+		DeveloperContentStore.saveBundle(bundle);
+	},
+
+	deleteCustomRoutine(routineId: string): void {
+		const bundle = DeveloperContentStore.loadBundle();
+		if (bundle.routines) {
+			delete bundle.routines[routineId];
+			DeveloperContentStore.saveBundle(bundle);
+		}
+	},
+
 	getSummary(): DeveloperContentStoreTypes.ExportSummary {
 		const b = DeveloperContentStore.loadBundle();
 		return {
 			partCount: Object.keys(b.parts).length,
 			houseCount: Object.keys(b.houses).length,
 			missionCount: Object.keys(b.missions).length,
+			routineCount: Object.keys(b.routines ?? {}).length,
 		};
 	},
 

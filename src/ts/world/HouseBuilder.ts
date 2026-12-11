@@ -1,11 +1,13 @@
 import * as THREE from "three";
 import { HouseLayout } from "../simulation/HouseLayout";
 import { HouseLoaderTypes } from "../simulation/HouseLoaderTypes";
+import { RotationDegreesUtils } from "../simulation/RotationDegreesUtils";
 import { HouseMaterialPalette } from "./HouseMaterials";
 
 export interface HouseBuildResult {
 	root: THREE.Group;
 	surfaceMeshes: THREE.Mesh[];
+	interactableHouseMeshes: THREE.Object3D[];
 	slotRings: Map<string, THREE.Mesh>;
 	frontDoorPivot: THREE.Group;
 }
@@ -13,6 +15,27 @@ export interface HouseBuildResult {
 function getPaletteMat(palette: HouseMaterialPalette, name: string): THREE.Material {
 	const rec = palette as unknown as Record<string, THREE.Material | undefined>;
 	return rec[name] ?? palette.wallpaperWarm;
+}
+
+function attachInteractableMeta(
+	obj: THREE.Object3D,
+	interactable: HouseLoaderTypes.InteractableComponentDef | undefined,
+	id: string | undefined,
+	routineId: string | undefined,
+	bucket?: THREE.Object3D[],
+): void {
+	if (id) {
+		obj.userData.routineTargetId = id;
+	}
+	if (interactable?.enabled) {
+		obj.userData.interactable = true;
+		obj.userData.interactLabel = interactable.label ?? "";
+		obj.userData.outlineColor = interactable.outlineColor ?? "#ffffff";
+		obj.userData.routineId = interactable.routineId ?? routineId;
+		bucket?.push(obj);
+	} else if (routineId) {
+		obj.userData.routineId = routineId;
+	}
 }
 
 function addBox(
@@ -30,13 +53,13 @@ function addBox(
 	rotY = 0,
 	rot?: [number, number, number],
 	editorTag?: { type: string; index: number },
+	rotDeg?: [number, number, number],
 ): THREE.Mesh {
 	const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
 	mesh.position.set(x, y, z);
-	if (rot) {
-		mesh.rotation.set(rot[0], rot[1], rot[2]);
-	} else if (rotY) {
-		mesh.rotation.y = rotY;
+	const [rx, ry, rz] = RotationDegreesUtils.resolveEulerRadians(rotDeg, rot, rotY);
+	if (rx !== 0 || ry !== 0 || rz !== 0) {
+		mesh.rotation.set(rx, ry, rz);
 	}
 	mesh.receiveShadow = receiveShadow;
 	mesh.castShadow = castShadow;
@@ -62,10 +85,13 @@ function addWindowFrame(
 	height: number,
 	palette: HouseMaterialPalette,
 	editorIndex?: number,
+	rot?: [number, number, number],
+	rotDeg?: [number, number, number],
 ): THREE.Group {
 	const winGroup = new THREE.Group();
 	winGroup.position.set(x, y, z);
-	winGroup.rotation.y = rotY;
+	const [rx, ry, rz] = RotationDegreesUtils.resolveEulerRadians(rotDeg, rot, rotY);
+	winGroup.rotation.set(rx, ry, rz);
 	if (editorIndex !== undefined) {
 		winGroup.userData.editorElementType = "window";
 		winGroup.userData.editorIndex = editorIndex;
@@ -119,6 +145,7 @@ export const HouseBuilder = {
 	): HouseBuildResult {
 		const root = new THREE.Group();
 		const surfaceMeshes: THREE.Mesh[] = [];
+		const interactableHouseMeshes: THREE.Object3D[] = [];
 		const slotRings = new Map<string, THREE.Mesh>();
 		const bundle = bundleOverride ?? HouseLayout.getHouseBundle();
 		const geo = bundle.geometry;
@@ -196,7 +223,7 @@ export const HouseBuilder = {
 
 		// 2. Ceilings and Floors
 		geo.ceilingsAndFloors.forEach((item, index) => {
-			addBox(
+			const mesh = addBox(
 				root,
 				item.size[0],
 				item.size[1],
@@ -211,12 +238,14 @@ export const HouseBuilder = {
 				item.rotY ?? 0,
 				item.rot,
 				{ type: "floor", index },
+				item.rotDeg,
 			);
+			attachInteractableMeta(mesh, item.interactable, item.id, item.routineId, interactableHouseMeshes);
 		});
 
 		// 3. Structural Walls
 		geo.walls.forEach((item, index) => {
-			addBox(
+			const mesh = addBox(
 				root,
 				item.size[0],
 				item.size[1],
@@ -231,7 +260,9 @@ export const HouseBuilder = {
 				item.rotY ?? 0,
 				item.rot,
 				{ type: "wall", index },
+				item.rotDeg,
 			);
+			attachInteractableMeta(mesh, item.interactable, item.id, item.routineId, interactableHouseMeshes);
 		});
 
 		// Hinged Swinging Front Door
@@ -242,6 +273,7 @@ export const HouseBuilder = {
 
 		const frontDoorPivot = new THREE.Group();
 		frontDoorPivot.position.set(fd.hingePos[0], fd.hingePos[1], fd.hingePos[2]);
+		frontDoorPivot.userData.routineTargetId = "frontDoor";
 		const doorLeaf = new THREE.Mesh(
 			new THREE.BoxGeometry(fd.width, fd.height, fd.thickness),
 			palette.trimWood,
@@ -257,7 +289,7 @@ export const HouseBuilder = {
 
 		// 4. Windows
 		geo.windows.forEach((win, idx) => {
-			addWindowFrame(
+			const winGroup = addWindowFrame(
 				root,
 				win.pos[0],
 				win.pos[1],
@@ -267,7 +299,10 @@ export const HouseBuilder = {
 				win.height ?? 1.36,
 				palette,
 				idx,
+				win.rot,
+				win.rotDeg,
 			);
+			attachInteractableMeta(winGroup, win.interactable, win.id, win.interactable?.routineId, interactableHouseMeshes);
 		});
 
 		// 5. Staircases & Railings
@@ -332,7 +367,7 @@ export const HouseBuilder = {
 		}
 
 		geo.upperRailing.forEach((rail, index) => {
-			addBox(
+			const mesh = addBox(
 				root,
 				rail.size[0],
 				rail.size[1],
@@ -347,12 +382,14 @@ export const HouseBuilder = {
 				rail.rotY ?? 0,
 				rail.rot,
 				{ type: "railing", index },
+				rail.rotDeg,
 			);
+			attachInteractableMeta(mesh, rail.interactable, rail.id, rail.routineId, interactableHouseMeshes);
 		});
 
 		// 6. Furnishings
 		geo.furnishings.forEach((f, index) => {
-			addBox(
+			const mesh = addBox(
 				root,
 				f.size[0],
 				f.size[1],
@@ -367,7 +404,9 @@ export const HouseBuilder = {
 				f.rotY ?? 0,
 				f.rot,
 				{ type: "furnishing", index },
+				f.rotDeg,
 			);
+			attachInteractableMeta(mesh, f.interactable, f.id, f.routineId, interactableHouseMeshes);
 		});
 
 		// 7. Recommended Chalk/Blueprint Mounting Rings
@@ -395,6 +434,6 @@ export const HouseBuilder = {
 			slotRings.set(slot.id, ring);
 		}
 
-		return { root, surfaceMeshes, slotRings, frontDoorPivot };
+		return { root, surfaceMeshes, interactableHouseMeshes, slotRings, frontDoorPivot };
 	},
 };

@@ -18,6 +18,7 @@ import { GrandmaActor, GrandmaActorHandle } from "./GrandmaActor";
 import { SparkPool } from "./SparkPool";
 import { PartSubpartEngine } from "./PartSubpartEngine";
 import { KeybindManager } from "../input/KeybindManager";
+import { RotationDegreesUtils } from "../simulation/RotationDegreesUtils";
 
 export interface CrosshairTargetInfo {
 	label: string;
@@ -27,6 +28,9 @@ export interface CrosshairTargetInfo {
 	cableId: string | null;
 	grandmaHovered: boolean;
 	meterReadout: string | null;
+	interactLabel?: string;
+	hoveredInteractTargetId?: string;
+	hoveredRoutineId?: string;
 }
 
 export interface HouseViewportCallbacks {
@@ -40,6 +44,7 @@ export interface HouseViewportCallbacks {
 		slotId: string | undefined,
 		button: "left" | "right",
 	) => void;
+	onInteractRoutineTarget?: (routineId: string, targetId?: string) => void;
 	onInteractGrandma: () => void;
 	onToggleHeadlamp: () => void;
 	onToggleTimeOfDay: () => void;
@@ -80,6 +85,20 @@ interface GrandmaSegment {
 const _vec3A = new THREE.Vector3();
 const _vec3B = new THREE.Vector3();
 const _euler = new THREE.Euler(0, 0, 0, "YXZ");
+const _box3 = new THREE.Box3();
+const _boxCenter = new THREE.Vector3();
+const _boxSize = new THREE.Vector3();
+
+function findInteractableMetaObject(obj: THREE.Object3D | null): THREE.Object3D | null {
+	let cur: THREE.Object3D | null = obj;
+	while (cur) {
+		if (cur.userData?.interactable) {
+			return cur;
+		}
+		cur = cur.parent;
+	}
+	return null;
+}
 
 function buildArchitecturalCurvePath(points: THREE.Vector3[]): THREE.CurvePath<THREE.Vector3> {
 	const path = new THREE.CurvePath<THREE.Vector3>();
@@ -114,9 +133,11 @@ export class HouseViewport {
 
 	private houseRoot: THREE.Group;
 	private surfaceMeshes: THREE.Mesh[];
+	private interactableHouseMeshes: THREE.Object3D[];
 	private slotRings: Map<string, THREE.Mesh>;
 	private frontDoorPivot: THREE.Group;
 	private frontDoorAngle = 0;
+	private readonly houseHoverOutline: THREE.LineSegments;
 
 	private readonly fixtureGroup = new THREE.Group();
 	private readonly cableGroup = new THREE.Group();
@@ -288,9 +309,18 @@ export class HouseViewport {
 		const builtHouse = HouseBuilder.build(this.palette);
 		this.houseRoot = builtHouse.root;
 		this.surfaceMeshes = builtHouse.surfaceMeshes;
+		this.interactableHouseMeshes = builtHouse.interactableHouseMeshes;
 		this.slotRings = builtHouse.slotRings;
 		this.frontDoorPivot = builtHouse.frontDoorPivot;
 		this.scene.add(this.houseRoot);
+
+		this.houseHoverOutline = new THREE.LineSegments(
+			new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)),
+			new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.96 }),
+		);
+		this.houseHoverOutline.visible = false;
+		this.houseHoverOutline.frustumCulled = false;
+		this.scene.add(this.houseHoverOutline);
 
 		if (!this.isSoftwareGl) {
 			const composer = new EffectComposer(this.renderer);
@@ -480,9 +510,11 @@ export class HouseViewport {
 		const builtHouse = HouseBuilder.build(this.palette);
 		this.houseRoot = builtHouse.root;
 		this.surfaceMeshes = builtHouse.surfaceMeshes;
+		this.interactableHouseMeshes = builtHouse.interactableHouseMeshes;
 		this.slotRings = builtHouse.slotRings;
 		this.frontDoorPivot = builtHouse.frontDoorPivot;
 		this.scene.add(this.houseRoot);
+		this.houseHoverOutline.visible = false;
 		this.lastFixtureSignature = "";
 		this.lastCableSignature = "";
 		this.lastActiveHouseId = HouseLayout.getActiveHouseId();
@@ -793,15 +825,42 @@ export class HouseViewport {
 		if (fixtureId) {
 			const nextHandle = this.fixtureHandles.get(fixtureId);
 			if (nextHandle) {
+				const customOutline = nextHandle.hitboxMesh.userData.outlineColor;
 				const accent =
-					this.externalState.tool === "wire" || this.externalState.tool === "tagger"
-						? 0xfacc15
-						: this.externalState.tool === "screwdriver"
-							? 0xfb923c
-							: 0x38bdf8;
+					typeof customOutline === "string" && customOutline.startsWith("#")
+						? new THREE.Color(customOutline).getHex()
+						: 0xffffff;
 				FixtureMeshes.setFixtureHovered(nextHandle, true, accent);
 			}
 		}
+	}
+
+	public rotateTargetObjectDegrees(
+		targetId: string,
+		rotDeg: [number, number, number],
+		mode: "set" | "add" = "set",
+	): boolean {
+		const rx = RotationDegreesUtils.degToRad(rotDeg[0]);
+		const ry = RotationDegreesUtils.degToRad(rotDeg[1]);
+		const rz = RotationDegreesUtils.degToRad(rotDeg[2]);
+		let touched = false;
+		const visit = (rootObj: THREE.Object3D) => {
+			rootObj.traverse((obj) => {
+				if (obj.userData?.routineTargetId === targetId || obj.userData?.fixtureId === targetId) {
+					if (mode === "add") {
+						obj.rotation.x += rx;
+						obj.rotation.y += ry;
+						obj.rotation.z += rz;
+					} else {
+						obj.rotation.set(rx, ry, rz);
+					}
+					touched = true;
+				}
+			});
+		};
+		visit(this.houseRoot);
+		visit(this.fixtureGroup);
+		return touched;
 	}
 
 	private handleResize(): void {
@@ -971,6 +1030,13 @@ export class HouseViewport {
 		fixtureId: string | null;
 		cableId: string | null;
 		grandmaHovered: boolean;
+		houseInteractTarget: {
+			object: THREE.Object3D;
+			label: string;
+			outlineColor: string;
+			routineId?: string;
+			targetId?: string;
+		} | null;
 		surfaceHit: { point: THREE.Vector3; normal: THREE.Vector3; slotId?: string } | null;
 	} {
 		this.raycaster.setFromCamera(this.centerNdc, this.camera);
@@ -989,12 +1055,17 @@ export class HouseViewport {
 
 		this.raycaster.layers.set(0);
 		const hitSurface = this.raycaster.intersectObjects(this.surfaceMeshes, false);
+		const hitHouseInteract =
+			this.interactableHouseMeshes.length > 0
+				? this.raycaster.intersectObjects(this.interactableHouseMeshes, true)
+				: [];
 
 		const nearestSurfaceDist = hitSurface.length > 0 ? hitSurface[0].distance : Infinity;
 
 		let fixtureId: string | null = null;
 		let cableId: string | null = null;
 		let grandmaHovered = false;
+		let bestInteractDist = Infinity;
 
 		if (hitInteract.length > 0) {
 			const fixtureOrGrandmaHit = hitInteract.find(
@@ -1009,8 +1080,10 @@ export class HouseViewport {
 
 			if (preferCable && cableHit && cableHit.distance <= nearestSurfaceDist + 0.16) {
 				cableId = String(cableHit.object.userData.cableId);
+				bestInteractDist = cableHit.distance;
 			} else if (fixtureOrGrandmaHit && fixtureOrGrandmaHit.distance <= nearestSurfaceDist + 0.18) {
 				const ud = fixtureOrGrandmaHit.object.userData;
+				bestInteractDist = fixtureOrGrandmaHit.distance;
 				if (ud.grandmaInteract) {
 					grandmaHovered = true;
 				} else if (ud.fixtureId) {
@@ -1018,6 +1091,31 @@ export class HouseViewport {
 				}
 			} else if (cableHit && cableHit.distance <= nearestSurfaceDist + 0.16) {
 				cableId = String(cableHit.object.userData.cableId);
+				bestInteractDist = cableHit.distance;
+			}
+		}
+
+		let houseInteractTarget: {
+			object: THREE.Object3D;
+			label: string;
+			outlineColor: string;
+			routineId?: string;
+			targetId?: string;
+		} | null = null;
+		if (!fixtureId && !cableId && !grandmaHovered && hitHouseInteract.length > 0) {
+			const hi = hitHouseInteract[0];
+			const metaObj = findInteractableMetaObject(hi.object);
+			if (metaObj && hi.distance <= nearestSurfaceDist + 0.04 && hi.distance < bestInteractDist) {
+				houseInteractTarget = {
+					object: metaObj,
+					label: String(metaObj.userData.interactLabel ?? ""),
+					outlineColor: String(metaObj.userData.outlineColor ?? "#ffffff"),
+					routineId: typeof metaObj.userData.routineId === "string" ? metaObj.userData.routineId : undefined,
+					targetId:
+						typeof metaObj.userData.routineTargetId === "string"
+							? metaObj.userData.routineTargetId
+							: undefined,
+				};
 			}
 		}
 
@@ -1045,7 +1143,7 @@ export class HouseViewport {
 			surfaceHit = { point: finalPt, normal: finalNorm, slotId: matchedSlotId };
 		}
 
-		return { fixtureId, cableId, grandmaHovered, surfaceHit };
+		return { fixtureId, cableId, grandmaHovered, houseInteractTarget, surfaceHit };
 	}
 
 	private computeSnappedWallCableTarget(
@@ -1088,6 +1186,13 @@ export class HouseViewport {
 		}
 		if (hit.fixtureId) {
 			this.callbacks.onInteractFixture(hit.fixtureId, button);
+			return;
+		}
+		if (button === "left" && hit.houseInteractTarget?.routineId) {
+			this.callbacks.onInteractRoutineTarget?.(
+				hit.houseInteractTarget.routineId,
+				hit.houseInteractTarget.targetId,
+			);
 			return;
 		}
 		if (hit.surfaceHit) {
@@ -1191,6 +1296,7 @@ export class HouseViewport {
 		if (this.externalState.gameState !== "playing" || this.externalState.overlayOpen || this.externalState.cutsceneActive) {
 			this.hologramMesh.visible = false;
 			this.hologramWireGroup.visible = false;
+			this.houseHoverOutline.visible = false;
 			this.setHighlightedCable(null);
 			this.setHighlightedFixture(null);
 			return;
@@ -1202,6 +1308,28 @@ export class HouseViewport {
 
 		this.setHighlightedCable(hit.cableId);
 		this.setHighlightedFixture(hit.fixtureId);
+
+		if (hit.houseInteractTarget) {
+			_box3.setFromObject(hit.houseInteractTarget.object);
+			if (!_box3.isEmpty()) {
+				_box3.getCenter(_boxCenter);
+				_box3.getSize(_boxSize);
+				this.houseHoverOutline.position.copy(_boxCenter);
+				this.houseHoverOutline.scale.set(
+					Math.max(0.06, _boxSize.x + 0.016),
+					Math.max(0.06, _boxSize.y + 0.016),
+					Math.max(0.06, _boxSize.z + 0.016),
+				);
+				(this.houseHoverOutline.material as THREE.LineBasicMaterial).color.set(
+					hit.houseInteractTarget.outlineColor || "#ffffff",
+				);
+				this.houseHoverOutline.visible = true;
+			} else {
+				this.houseHoverOutline.visible = false;
+			}
+		} else {
+			this.houseHoverOutline.visible = false;
+		}
 
 		if (
 			tool === "hammer" &&
@@ -1254,10 +1382,14 @@ export class HouseViewport {
 		let subLabel = "";
 		let warning: string | null = null;
 		let meterReadout: string | null = null;
+		let interactLabel: string | undefined;
+		let hoveredInteractTargetId: string | undefined;
+		let hoveredRoutineId: string | undefined;
 
 		if (hit.grandmaHovered) {
 			label = "Grandma (Sleeping Upstairs)";
 			subLabel = "LMB: Start 3:00 AM Front-Door Inspection";
+			interactLabel = "Inspect With Grandma";
 		} else if (hit.cableId) {
 			const cab = this.externalState.cables.find((c) => c.id === hit.cableId);
 			if (cab) {
@@ -1402,7 +1534,22 @@ export class HouseViewport {
 						meterReadout = `230.0 V RMS · Total Load ${this.externalState.simResult.totalLoadWatts.toFixed(0)} W`;
 					}
 				}
+				const fxHandle = this.fixtureHandles.get(fx.id);
+				if (fxHandle?.hitboxMesh.userData.interactable) {
+					const customLbl = String(fxHandle.hitboxMesh.userData.interactLabel ?? "").trim();
+					if (customLbl) interactLabel = customLbl;
+					hoveredInteractTargetId = fx.id;
+					if (typeof fxHandle.hitboxMesh.userData.routineId === "string") {
+						hoveredRoutineId = fxHandle.hitboxMesh.userData.routineId;
+					}
+				}
 			}
+		} else if (hit.houseInteractTarget) {
+			interactLabel = hit.houseInteractTarget.label || "Interact";
+			label = hit.houseInteractTarget.label || "Interactable Object";
+			subLabel = hit.houseInteractTarget.routineId ? "LMB: Interact" : "";
+			hoveredInteractTargetId = hit.houseInteractTarget.targetId;
+			hoveredRoutineId = hit.houseInteractTarget.routineId;
 		} else if (hit.surfaceHit) {
 			if (tool === "hammer") {
 				if (
@@ -1452,6 +1599,9 @@ export class HouseViewport {
 			cableId: hit.cableId,
 			grandmaHovered: hit.grandmaHovered,
 			meterReadout,
+			interactLabel,
+			hoveredInteractTargetId,
+			hoveredRoutineId,
 		});
 	}
 

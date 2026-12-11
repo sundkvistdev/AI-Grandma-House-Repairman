@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { PartCatalogLoaderTypes } from "../simulation/PartCatalogLoaderTypes";
 import { PartSubpartUtils } from "../simulation/PartSubpartUtils";
+import { RotationDegreesUtils } from "../simulation/RotationDegreesUtils";
 import { HouseMaterialPalette } from "./HouseMaterials";
 import { PartSubpartEngineTypes } from "./PartSubpartEngineTypes";
 
@@ -85,30 +86,100 @@ export const PartSubpartEngine = {
 			if (pathIndices.length === 1) {
 				nodeGroup.userData.partSubIndex = pathIndices[0];
 			}
+			if (node.id) {
+				nodeGroup.userData.routineTargetId = node.id;
+			}
 			if (node.pos) {
 				nodeGroup.position.set(node.pos[0], node.pos[1], node.pos[2]);
 			}
-			if (node.rot) {
-				nodeGroup.rotation.set(node.rot[0], node.rot[1], node.rot[2]);
+			const [rx, ry, rz] = RotationDegreesUtils.resolveEulerRadians(node.rotDeg, node.rot);
+			if (rx !== 0 || ry !== 0 || rz !== 0) {
+				nodeGroup.rotation.set(rx, ry, rz);
 			}
 			if (node.scale) {
 				nodeGroup.scale.set(node.scale[0], node.scale[1], node.scale[2]);
+			}
+
+			const args = node.templateArgs ?? {};
+			if (node.interactable?.enabled || node.template === "interactable") {
+				nodeGroup.userData.interactable = true;
+				nodeGroup.userData.interactLabel =
+					node.interactable?.label ??
+					(typeof args.interactLabel === "string" ? args.interactLabel : node.label) ??
+					"";
+				nodeGroup.userData.outlineColor =
+					node.interactable?.outlineColor ??
+					(typeof args.outlineColor === "string" ? args.outlineColor : "#ffffff");
+				nodeGroup.userData.routineId =
+					node.interactable?.routineId ??
+					(typeof args.routineId === "string" ? args.routineId : undefined);
 			}
 
 			// Decide attachment container at top level
 			const targetParent = parent === rootGroup && node.role === "cover" ? coverGroup : parent;
 			targetParent.add(nodeGroup);
 
-			const args = node.templateArgs ?? {};
 			const tagSubMesh = (m: THREE.Mesh) => {
 				m.userData.partSubPath = subPath;
 				if (pathIndices.length === 1) {
 					m.userData.partSubIndex = pathIndices[0];
 				}
+				if (nodeGroup.userData.interactable) {
+					m.userData.interactable = true;
+					m.userData.interactLabel = nodeGroup.userData.interactLabel;
+					m.userData.outlineColor = nodeGroup.userData.outlineColor;
+					m.userData.routineId = nodeGroup.userData.routineId;
+				}
 				collectMeshes.push(m);
 			};
 
-			if (node.template === "rocker_switch") {
+			if (node.template === "empty") {
+				const proxyPivot = new THREE.Mesh(
+					new THREE.OctahedronGeometry(0.022, 0),
+					new THREE.MeshBasicMaterial({
+						color: 0x22d3ee,
+						wireframe: true,
+						transparent: true,
+						opacity: 0.72,
+					}),
+				);
+				proxyPivot.userData.isEditorOnlyProxy = true;
+				proxyPivot.visible = false;
+				nodeGroup.add(proxyPivot);
+				tagSubMesh(proxyPivot);
+			} else if (node.template === "collider") {
+				const size = args.size ?? [0.22, 0.22, 0.14];
+				const proxyCol = new THREE.Mesh(
+					new THREE.BoxGeometry(size[0], size[1], size[2]),
+					new THREE.MeshBasicMaterial({
+						color: 0x34d399,
+						wireframe: true,
+						transparent: true,
+						opacity: 0.65,
+					}),
+				);
+				proxyCol.userData.isEditorOnlyProxy = true;
+				proxyCol.visible = false;
+				nodeGroup.add(proxyCol);
+				tagSubMesh(proxyCol);
+			} else if (node.template === "interactable") {
+				const size = args.size ?? [0.18, 0.18, 0.12];
+				const proxyInteract = new THREE.Mesh(
+					new THREE.BoxGeometry(size[0], size[1], size[2]),
+					new THREE.MeshBasicMaterial({
+						color: new THREE.Color(
+							typeof args.outlineColor === "string" ? args.outlineColor : "#ffffff",
+						),
+						wireframe: true,
+						transparent: true,
+						opacity: 0.78,
+					}),
+				);
+				proxyInteract.userData.isEditorOnlyProxy = true;
+				proxyInteract.visible = false;
+				nodeGroup.add(proxyInteract);
+				tagSubMesh(proxyInteract);
+			} else if (node.template === "rocker_switch") {
 				const size = args.size ?? [0.056, 0.068, 0.022];
 				const mat = resolveColorMaterial(
 					args.color ?? args.material ?? "#ebe6dc",
@@ -183,7 +254,21 @@ export const PartSubpartEngine = {
 					args.roughness ?? 0.55,
 					args.metalness ?? 0.1,
 				);
-				const panel = new THREE.Mesh(new THREE.BoxGeometry(size[0], size[1], size[2]), mat);
+				let panelGeo: THREE.BufferGeometry;
+				if (args.shape === "cylinder") {
+					const r = args.radius ?? size[0] * 0.5;
+					const h = args.height ?? size[2];
+					panelGeo = new THREE.CylinderGeometry(r, r, h, 20);
+				} else if (args.shape === "dome") {
+					const r = args.radius ?? size[0] * 0.5;
+					panelGeo = new THREE.SphereGeometry(r, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.55);
+				} else {
+					panelGeo = new THREE.BoxGeometry(size[0], size[1], size[2]);
+				}
+				const panel = new THREE.Mesh(panelGeo, mat);
+				if (args.shape === "cylinder" || args.shape === "dome") {
+					panel.rotation.x = Math.PI / 2;
+				}
 				nodeGroup.add(panel);
 				tagSubMesh(panel);
 			} else if (node.template === "terminal_block") {

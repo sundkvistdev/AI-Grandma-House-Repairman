@@ -1,0 +1,18 @@
+{
+	"id": "safety_notice",
+	"name": "Apprentice Safety Notice",
+	"description": "Displays a blocking context_message modal that pauses gameplay until dismissed, followed by a transient hint.",
+	"steps": [
+		{
+			"type": "context_message",
+			"title": "Apprentice Safety Briefing",
+			"message": "Always verify the Main MCB is switched OFF or use insulated multimeter probes before touching exposed terminals.",
+			"buttonLabel": "Understood"
+		},
+		{
+			"type": "hint",
+			"message": "Press [5] for Multimeter or [2] for Screwdriver.",
+			"timeoutSec": 4.0
+		}
+	]
+}

@@ -14,21 +14,42 @@ export namespace PartCatalogLoaderTypes {
 		| "chain";
 
 	export type SubpartTemplateKind =
+		| "empty"
 		| "rocker_switch"
 		| "indicator_bulb"
 		| "light_source"
 		| "housing_panel"
-		| "terminal_block";
+		| "terminal_block"
+		| "collider"
+		| "interactable";
 
 	export type LightEmitterKind = "point" | "spot" | "directional";
+
+	export interface PartInteractableConfig {
+		enabled: boolean;
+		label?: string;
+		outlineColor?: string;
+		routineId?: string;
+	}
+
+	export interface PartColliderComponentDef {
+		id?: string;
+		label?: string;
+		enabled?: boolean;
+		pos?: [number, number, number];
+		size: [number, number, number];
+		rotDeg?: [number, number, number];
+	}
 
 	export interface SubpartTemplateArgs {
 		// Common visual & sizing args
 		color?: string;
 		bezelColor?: string;
 		material?: string;
+		shape?: "box" | "cylinder" | "dome";
 		size?: [number, number, number];
 		radius?: number;
+		height?: number;
 		roughness?: number;
 		metalness?: number;
 		// rocker_switch args
@@ -56,6 +77,11 @@ export namespace PartCatalogLoaderTypes {
 		flareEnabled?: boolean;
 		flareSize?: number;
 		flareColor?: string;
+		// interactable / collider args
+		interactLabel?: string;
+		outlineColor?: string;
+		routineId?: string;
+		colliderEnabled?: boolean;
 		[key: string]: unknown;
 	}
 
@@ -68,9 +94,11 @@ export namespace PartCatalogLoaderTypes {
 		role?: GeometryElementRole;
 		pos?: [number, number, number];
 		rot?: [number, number, number];
+		rotDeg?: [number, number, number];
 		scale?: [number, number, number];
 		signalBindingOut?: string;
 		signalBindingIn?: string;
+		interactable?: PartInteractableConfig;
 		templateArgs?: SubpartTemplateArgs;
 		children?: PartSubpartNode[];
 	}
@@ -85,6 +113,7 @@ export namespace PartCatalogLoaderTypes {
 		roughness?: number;
 		pos?: [number, number, number];
 		rot?: [number, number, number];
+		rotDeg?: [number, number, number];
 		size?: [number, number, number];
 		radiusTop?: number;
 		radiusBottom?: number;
@@ -114,6 +143,7 @@ export namespace PartCatalogLoaderTypes {
 		socketZ?: number;
 		bulbOffsetZ?: number;
 		lightOffsetZ?: number;
+		colliders?: PartColliderComponentDef[];
 		elements: PartGeometryElement[];
 		subparts?: PartSubpartNode[];
 	}
@@ -144,12 +174,14 @@ export namespace PartCatalogLoaderTypes {
 		colorHex?: string;
 		warmupSeconds?: number;
 		maxOvervoltageRatio?: number;
+		interactable?: PartInteractableConfig;
 		geometryFile: string;
 		isCustom?: boolean;
 	}
 
 	export interface LoadedPartRegistry {
 		partPathsScanned: string[];
+		partMetas?: Record<string, PartMetadataFile>;
 		breakerMeta: PartMetadataFile | null;
 		breakerGeometry: FixtureGeometryDefinition | null;
 		switches: Record<string, ElectricalCatalogTypes.SwitchCatalogItem>;

@@ -2,6 +2,21 @@ import { ElectricalCatalogTypes } from "./ElectricalCatalogTypes";
 import { EditorCoreTypes } from "../editor/EditorCoreTypes";
 
 export namespace HouseLoaderTypes {
+	export interface InteractableComponentDef {
+		enabled: boolean;
+		label?: string;
+		outlineColor?: string;
+		routineId?: string;
+	}
+
+	export interface ElementColliderComponentDef {
+		enabled: boolean;
+		offset?: [number, number, number];
+		size?: [number, number, number];
+		rotDeg?: [number, number, number];
+		isTrigger?: boolean;
+	}
+
 	export interface RoomBoundsDef {
 		id: ElectricalCatalogTypes.RoomId;
 		label?: string;
@@ -12,6 +27,11 @@ export namespace HouseLoaderTypes {
 		maxY: number;
 		minZ: number;
 		maxZ: number;
+		rotDeg?: [number, number, number];
+		rotY?: number;
+		collider?: ElementColliderComponentDef;
+		interactable?: InteractableComponentDef;
+		routineId?: string;
 	}
 
 	export interface StairRampDef {
@@ -119,10 +139,14 @@ export namespace HouseLoaderTypes {
 		pos: [number, number, number];
 		rotY?: number;
 		rot?: [number, number, number];
+		rotDeg?: [number, number, number];
 		material: string;
 		castShadow?: boolean;
 		mount?: boolean;
 		kind?: string;
+		collider?: ElementColliderComponentDef;
+		interactable?: InteractableComponentDef;
+		routineId?: string;
 	}
 
 	export interface HouseWindowDef {
@@ -131,8 +155,11 @@ export namespace HouseLoaderTypes {
 		layerId?: string;
 		pos: [number, number, number];
 		rotY: number;
+		rot?: [number, number, number];
+		rotDeg?: [number, number, number];
 		width?: number;
 		height?: number;
+		interactable?: InteractableComponentDef;
 	}
 
 	export interface HouseStairVisualDef {
@@ -159,6 +186,7 @@ export namespace HouseLoaderTypes {
 		minZ: number;
 		maxZ: number;
 		rotY?: number;
+		rotDeg?: [number, number, number];
 		enabled?: boolean;
 		isFrontDoorCollider?: boolean;
 		sourceElementId?: string;

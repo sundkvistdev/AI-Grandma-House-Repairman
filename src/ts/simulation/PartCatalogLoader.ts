@@ -18,6 +18,10 @@ function registerPartIntoRegistry(
 	meta: PartCatalogLoaderTypes.PartMetadataFile,
 	rawGeo: unknown,
 ): void {
+	if (!registry.partMetas) {
+		registry.partMetas = {};
+	}
+	registry.partMetas[meta.id] = meta;
 	if (meta.kind === "breaker") {
 		registry.breakerMeta = meta;
 		registry.breakerGeometry = (rawGeo as PartCatalogLoaderTypes.FixtureGeometryDefinition) ?? null;
@@ -109,6 +113,7 @@ export const PartCatalogLoader = {
 
 		const registry: PartCatalogLoaderTypes.LoadedPartRegistry = {
 			partPathsScanned: [],
+			partMetas: {},
 			breakerMeta: null,
 			breakerGeometry: null,
 			switches: {},

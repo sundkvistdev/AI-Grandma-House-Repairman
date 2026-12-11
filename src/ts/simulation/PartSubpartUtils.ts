@@ -1,4 +1,5 @@
 import { PartCatalogLoaderTypes } from "./PartCatalogLoaderTypes";
+import { RotationDegreesUtils } from "./RotationDegreesUtils";
 
 export interface LightSourceLoadSpec {
 	subpartId: string;
@@ -10,15 +11,27 @@ export interface LightSourceLoadSpec {
 	signalBindingIn: string;
 }
 
+export interface PartResolvedCollider {
+	id: string;
+	pos: [number, number, number];
+	size: [number, number, number];
+	rotDeg: [number, number, number];
+}
+
 function walkSubparts(
 	nodes: PartCatalogLoaderTypes.PartSubpartNode[] | undefined,
-	visitor: (node: PartCatalogLoaderTypes.PartSubpartNode) => void,
+	visitor: (node: PartCatalogLoaderTypes.PartSubpartNode, offset: [number, number, number]) => void,
+	parentOffset: [number, number, number] = [0, 0, 0],
 ): void {
 	if (!nodes) return;
 	for (const node of nodes) {
-		visitor(node);
+		const ox = parentOffset[0] + (node.pos?.[0] ?? 0);
+		const oy = parentOffset[1] + (node.pos?.[1] ?? 0);
+		const oz = parentOffset[2] + (node.pos?.[2] ?? 0);
+		const curOffset: [number, number, number] = [ox, oy, oz];
+		visitor(node, curOffset);
 		if (node.children && node.children.length > 0) {
-			walkSubparts(node.children, visitor);
+			walkSubparts(node.children, visitor, curOffset);
 		}
 	}
 }
@@ -44,6 +57,75 @@ export const PartSubpartUtils = {
 			});
 		});
 		return list;
+	},
+
+	collectPartColliderComponents(
+		geo: PartCatalogLoaderTypes.FixtureGeometryDefinition | null | undefined,
+	): PartResolvedCollider[] {
+		if (!geo) return [];
+		const out: PartResolvedCollider[] = [];
+
+		(geo.colliders ?? []).forEach((c, idx) => {
+			if (c.enabled === false) return;
+			out.push({
+				id: c.id ?? `part_col_${idx}`,
+				pos: c.pos ? [c.pos[0], c.pos[1], c.pos[2]] : [0, 0, 0],
+				size: [
+					Math.max(0.02, c.size[0]),
+					Math.max(0.02, c.size[1]),
+					Math.max(0.02, c.size[2]),
+				],
+				rotDeg: c.rotDeg ? [c.rotDeg[0], c.rotDeg[1], c.rotDeg[2]] : [0, 0, 0],
+			});
+		});
+
+		let subColIdx = 0;
+		walkSubparts(geo.subparts, (node, offset) => {
+			if (node.template !== "collider") return;
+			const args = node.templateArgs ?? {};
+			if (args.colliderEnabled === false) return;
+			const size = args.size ?? [0.24, 0.24, 0.16];
+			const rotDeg = RotationDegreesUtils.resolveEulerDegrees(node.rotDeg, node.rot);
+			out.push({
+				id: node.id ?? `sub_col_${subColIdx++}`,
+				pos: offset,
+				size: [
+					Math.max(0.02, size[0]),
+					Math.max(0.02, size[1]),
+					Math.max(0.02, size[2]),
+				],
+				rotDeg,
+			});
+		});
+
+		return out;
+	},
+
+	extractPartInteractableInfo(
+		meta: PartCatalogLoaderTypes.PartMetadataFile | null | undefined,
+		geo: PartCatalogLoaderTypes.FixtureGeometryDefinition | null | undefined,
+	): PartCatalogLoaderTypes.PartInteractableConfig | null {
+		if (meta?.interactable?.enabled) {
+			return meta.interactable;
+		}
+		let found: PartCatalogLoaderTypes.PartInteractableConfig | null = null;
+		walkSubparts(geo?.subparts, (node) => {
+			if (found) return;
+			if (node.interactable?.enabled) {
+				found = node.interactable;
+				return;
+			}
+			if (node.template === "interactable") {
+				const args = node.templateArgs ?? {};
+				found = {
+					enabled: true,
+					label: typeof args.interactLabel === "string" ? args.interactLabel : node.label,
+					outlineColor: typeof args.outlineColor === "string" ? args.outlineColor : "#ffffff",
+					routineId: typeof args.routineId === "string" ? args.routineId : undefined,
+				};
+			}
+		});
+		return found;
 	},
 
 	computeStandaloneLightLoadWatts(

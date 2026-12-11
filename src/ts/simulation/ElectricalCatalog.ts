@@ -117,6 +117,15 @@ export const ElectricalCatalog = {
 		return LOADED_PARTS.lampBaseGeometries[fixture.subType] ?? null;
 	},
 
+	getMetaForFixture(
+		fixture: ElectricalCatalogTypes.PlacedFixture,
+	): PartCatalogLoaderTypes.PartMetadataFile | null {
+		if (fixture.kind === "breaker") {
+			return LOADED_PARTS.breakerMeta;
+		}
+		return LOADED_PARTS.partMetas?.[fixture.subType] ?? null;
+	},
+
 	getGeometryForBulb(
 		bulbType: ElectricalCatalogTypes.BulbTypeId,
 	): PartCatalogLoaderTypes.BulbGeometryDefinition | null {

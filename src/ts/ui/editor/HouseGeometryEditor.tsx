@@ -13,6 +13,7 @@ import { EditorCoreTypes } from "../../editor/EditorCoreTypes";
 import { EditorLayerUtils } from "../../editor/EditorLayerUtils";
 import { EditorGridHelper, HOUSE_GRID_PRESETS } from "../../editor/EditorGridHelper";
 import { KeybindManager } from "../../input/KeybindManager";
+import { RotationDegreesUtils } from "../../simulation/RotationDegreesUtils";
 import { EditorLayerPanel } from "./EditorLayerPanel";
 import { EditorHierarchyItem, EditorHierarchyPanel } from "./EditorHierarchyPanel";
 import { EditorGridCameraBar } from "./EditorGridCameraBar";
@@ -185,7 +186,7 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 	const [hoveredHudInfo, setHoveredHudInfo] = useState<string>("Hover viewport object to inspect");
 	const [liveTransformReadout, setLiveTransformReadout] = useState<{
 		pos: [number, number, number];
-		rotYDeg: number;
+		rotDeg: [number, number, number];
 		size: [number, number, number];
 		activeAxis: string | null;
 		dragging: boolean;
@@ -461,6 +462,11 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 				const px = clampNum(mesh.position.x);
 				const py = clampNum(mesh.position.y);
 				const pz = clampNum(mesh.position.z);
+				const rotDeg = RotationDegreesUtils.radTupleToDegTuple([
+					mesh.rotation.x,
+					mesh.rotation.y,
+					mesh.rotation.z,
+				]);
 				const ry = clampNum(mesh.rotation.y);
 				const sx = Math.max(0.05, mesh.scale.x);
 				const sy = Math.max(0.05, mesh.scale.y);
@@ -470,7 +476,9 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 					const item = next.geometry[cat][idx];
 					if (item) {
 						item.pos = [px, py, pz];
+						item.rotDeg = rotDeg;
 						item.rotY = ry;
+						delete item.rot;
 						if (Math.abs(sx - 1) > 1e-3 || Math.abs(sy - 1) > 1e-3 || Math.abs(sz - 1) > 1e-3) {
 							item.size = [
 								clampNum(item.size[0] * sx, 0.2),
@@ -484,6 +492,7 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 					const wItem = next.geometry.windows[idx];
 					if (wItem) {
 						wItem.pos = [px, py, pz];
+						wItem.rotDeg = rotDeg;
 						wItem.rotY = ry;
 					}
 				} else if (cat === "colliders") {
@@ -498,6 +507,7 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 						col.maxY = clampNum(py + halfY);
 						col.minZ = clampNum(pz - halfZ);
 						col.maxZ = clampNum(pz + halfZ);
+						col.rotDeg = rotDeg;
 						col.rotY = ry;
 						mesh.scale.set(1, 1, 1);
 					}
@@ -505,6 +515,21 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 					const slot = next.meta.recommendedSlots[idx];
 					if (slot) {
 						slot.position = { x: px, y: py, z: pz };
+					}
+				} else if (cat === "rooms") {
+					const rm = next.meta.rooms[idx];
+					if (rm) {
+						const halfX = Math.max(0.2, ((rm.maxX - rm.minX) * 0.5) * sx);
+						const halfY = Math.max(0.2, ((rm.maxY - rm.minY) * 0.5) * sy);
+						const halfZ = Math.max(0.2, ((rm.maxZ - rm.minZ) * 0.5) * sz);
+						rm.minX = clampNum(px - halfX);
+						rm.maxX = clampNum(px + halfX);
+						rm.minY = clampNum(py - halfY);
+						rm.maxY = clampNum(py + halfY);
+						rm.minZ = clampNum(pz - halfZ);
+						rm.maxZ = clampNum(pz + halfZ);
+						rm.rotDeg = rotDeg;
+						mesh.scale.set(1, 1, 1);
 					}
 				}
 			}
@@ -640,12 +665,22 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 				} else if (cat === "colliders") {
 					const c = b.geometry.colliders[idx];
 					if (c) baseSize = [c.maxX - c.minX, c.maxY - c.minY, c.maxZ - c.minZ];
+				} else if (cat === "rooms") {
+					const rm = b.meta.rooms[idx];
+					if (rm) baseSize = [rm.maxX - rm.minX, rm.maxY - rm.minY, rm.maxZ - rm.minZ];
+				} else if (cat === "windows") {
+					const w = b.geometry.windows[idx];
+					if (w) baseSize = [w.width ?? 1.36, w.height ?? 1.36, 0.24];
 				}
 			}
 
 			setLiveTransformReadout({
 				pos: [clampNum(attached.position.x), clampNum(attached.position.y), clampNum(attached.position.z)],
-				rotYDeg: Math.round(THREE.MathUtils.radToDeg(attached.rotation.y)),
+				rotDeg: RotationDegreesUtils.radTupleToDegTuple([
+					attached.rotation.x,
+					attached.rotation.y,
+					attached.rotation.z,
+				]),
 				size: [
 					clampNum(baseSize[0] * attached.scale.x),
 					clampNum(baseSize[1] * attached.scale.y),
@@ -668,13 +703,15 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 		const resolvePickFromHit = (
 			hits: THREE.Intersection[],
 		): { key: string; label: string; layerId: string; posText: string } | null => {
+			let roomFallback: { key: string; label: string; layerId: string; posText: string } | null = null;
 			for (const h of hits) {
 				let cur: THREE.Object3D | null = h.object;
 				while (
 					cur &&
 					!cur.userData.editorElementType &&
 					cur.userData.colliderIndex === undefined &&
-					cur.userData.slotIndex === undefined
+					cur.userData.slotIndex === undefined &&
+					cur.userData.roomIndex === undefined
 				) {
 					cur = cur.parent;
 				}
@@ -687,6 +724,9 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 				} else if (cur.userData.slotIndex !== undefined) {
 					cat = "recommendedSlots";
 					idx = cur.userData.slotIndex as number;
+				} else if (cur.userData.roomIndex !== undefined) {
+					cat = "rooms";
+					idx = cur.userData.roomIndex as number;
 				} else if (cur.userData.editorElementType && cur.userData.editorIndex !== undefined) {
 					const elType = cur.userData.editorElementType as string;
 					cat =
@@ -714,14 +754,19 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 					continue;
 				}
 				const cPos = getHouseItemWorldCenter(bundleRef.current, cat, idx);
-				return {
+				const resolved = {
 					key: makeHouseItemKey(cat, idx),
 					label: `${cat} #${idx + 1}`,
 					layerId,
 					posText: `(${cPos.x.toFixed(2)}, ${cPos.y.toFixed(2)}, ${cPos.z.toFixed(2)})`,
 				};
+				if (cat === "rooms" && categoryRef.current !== "rooms") {
+					if (!roomFallback) roomFallback = resolved;
+					continue;
+				}
+				return resolved;
 			}
-			return null;
+			return roomFallback;
 		};
 
 		const onPointerDown = (e: PointerEvent) => {
@@ -1163,7 +1208,12 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 				}),
 			);
 			wireMesh.position.set(cx, cy, cz);
-			wireMesh.rotation.y = col.rotY ?? 0;
+			const [crx, cry, crz] = RotationDegreesUtils.resolveEulerRadians(
+				col.rotDeg,
+				undefined,
+				col.rotY,
+			);
+			wireMesh.rotation.set(crx, cry, crz);
 			wireMesh.userData.colliderIndex = idx;
 			wireMesh.userData.editorCategory = "colliders";
 			wireMesh.userData.editorIdx = idx;
@@ -1171,22 +1221,86 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 			ctx.elementMeshes.set(key, wireMesh);
 		});
 
-		// Room bounding wireframes if selected or in slots layer
+		// Element-attached Collider Component wireframes
+		if (showColliders) {
+			const boxCats = ["walls", "ceilingsAndFloors", "furnishings", "upperRailing"] as const;
+			for (const bCat of boxCats) {
+				bundle.geometry[bCat].forEach((el, idx) => {
+					if (!el.collider?.enabled) return;
+					const lId = getHouseItemLayerId(bundle, bCat, idx, layers);
+					if (!EditorLayerUtils.isLayerVisible(lId, layers)) return;
+					const compSize = el.collider.size ?? el.size;
+					const compOff = el.collider.offset ?? [0, 0, 0];
+					const [erx, ery, erz] = RotationDegreesUtils.resolveEulerRadians(
+						el.rotDeg,
+						el.rot,
+						el.rotY,
+					);
+					const [crx, cry, crz] = RotationDegreesUtils.resolveEulerRadians(el.collider.rotDeg);
+					const offVec = new THREE.Vector3(compOff[0], compOff[1], compOff[2]).applyEuler(
+						new THREE.Euler(erx, ery, erz, "XYZ"),
+					);
+					const compWire = new THREE.Mesh(
+						new THREE.BoxGeometry(
+							Math.max(0.04, compSize[0]),
+							Math.max(0.04, compSize[1]),
+							Math.max(0.04, compSize[2]),
+						),
+						new THREE.MeshBasicMaterial({
+							color: 0x34d399,
+							wireframe: true,
+							transparent: true,
+							opacity: 0.65,
+						}),
+					);
+					compWire.position.set(el.pos[0] + offVec.x, el.pos[1] + offVec.y, el.pos[2] + offVec.z);
+					compWire.rotation.set(erx + crx, ery + cry, erz + crz);
+					ctx.colliderGroup.add(compWire);
+				});
+			}
+		}
+
+		// Rooms as unified pickable, resizable, rotatable 3D volumes
 		bundle.meta.rooms.forEach((rm, idx) => {
 			const key = makeHouseItemKey("rooms", idx);
 			const lId = getHouseItemLayerId(bundle, "rooms", idx, layers);
-			if (!selSet.has(key) || !EditorLayerUtils.isLayerVisible(lId, layers)) return;
+			if (!EditorLayerUtils.isLayerVisible(lId, layers)) return;
+			const isSel = mode === "house" && selSet.has(key);
 			const w = Math.max(0.2, rm.maxX - rm.minX);
 			const h = Math.max(0.2, rm.maxY - rm.minY);
 			const d = Math.max(0.2, rm.maxZ - rm.minZ);
-			const box = new THREE.BoxGeometry(w, h, d);
-			const edges = new THREE.EdgesGeometry(box);
-			const line = new THREE.LineSegments(
-				edges,
-				new THREE.LineBasicMaterial({ color: 0xfb7185, transparent: true, opacity: 0.9 }),
+			const boxGeo = new THREE.BoxGeometry(w, h, d);
+			const roomMesh = new THREE.Mesh(
+				boxGeo,
+				new THREE.MeshBasicMaterial({
+					color: isSel ? 0xfb7185 : 0x38bdf8,
+					transparent: true,
+					opacity: isSel ? 0.14 : 0.035,
+					depthWrite: false,
+				}),
 			);
-			line.position.set((rm.minX + rm.maxX) * 0.5, (rm.minY + rm.maxY) * 0.5, (rm.minZ + rm.maxZ) * 0.5);
-			ctx.selectionGroup.add(line);
+			const edges = new THREE.EdgesGeometry(boxGeo);
+			const edgeLines = new THREE.LineSegments(
+				edges,
+				new THREE.LineBasicMaterial({
+					color: isSel ? 0xfb7185 : 0x38bdf8,
+					transparent: true,
+					opacity: isSel ? 0.95 : 0.34,
+				}),
+			);
+			roomMesh.add(edgeLines);
+			roomMesh.position.set(
+				(rm.minX + rm.maxX) * 0.5,
+				(rm.minY + rm.maxY) * 0.5,
+				(rm.minZ + rm.maxZ) * 0.5,
+			);
+			const [rrx, rry, rrz] = RotationDegreesUtils.resolveEulerRadians(rm.rotDeg);
+			roomMesh.rotation.set(rrx, rry, rrz);
+			roomMesh.userData.roomIndex = idx;
+			roomMesh.userData.editorCategory = "rooms";
+			roomMesh.userData.editorIdx = idx;
+			ctx.houseGroup.add(roomMesh);
+			ctx.elementMeshes.set(key, roomMesh);
 		});
 
 		// Outline BoxHelpers for all multi-selected items
@@ -1629,6 +1743,7 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 								layerId: targetLayer,
 								size: [2.4, 2.8, 0.22],
 								pos: [0, 1.4, 0],
+								rotDeg: [0, 0, 0],
 								rotY: 0,
 								material: "wallpaperWarm",
 								mount: true,
@@ -1640,6 +1755,7 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 									layerId: targetLayer,
 									size: [4.0, 0.2, 4.0],
 									pos: [0, -0.1, 0],
+									rotDeg: [0, 0, 0],
 									rotY: 0,
 									material: "woodFloor",
 									mount: true,
@@ -1650,6 +1766,7 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 									layerId: targetLayer,
 									size: [1.2, 0.85, 0.7],
 									pos: [0, 0.43, 0],
+									rotDeg: [0, 0, 0],
 									rotY: 0,
 									material: "trimWood",
 								};
@@ -1661,6 +1778,7 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 					label: "Custom Window",
 					layerId: targetLayer,
 					pos: [0, 1.5, 5.2],
+					rotDeg: [0, 0, 0],
 					rotY: 0,
 					width: 1.36,
 					height: 1.36,
@@ -1677,6 +1795,7 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 					maxY: 2.8,
 					minZ: -0.2,
 					maxZ: 0.2,
+					rotDeg: [0, 0, 0],
 					rotY: 0,
 					enabled: true,
 				});
@@ -1704,6 +1823,7 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 					maxY: 3,
 					minZ: -2,
 					maxZ: 2,
+					rotDeg: [0, 0, 0],
 				});
 				nextLen = next.meta.rooms.length;
 			}
@@ -1809,6 +1929,7 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 		if (category === "walls" || category === "ceilingsAndFloors" || category === "furnishings" || category === "upperRailing") {
 			const item = bundle.geometry[category][selectedIndex];
 			if (!item) return <div className="text-xs text-stone-400">No item selected.</div>;
+			const curRotDeg = RotationDegreesUtils.resolveEulerDegrees(item.rotDeg, item.rot, item.rotY);
 			const updateBox = (patch: Partial<HouseLoaderTypes.HouseBoxElement>) => {
 				setBundle((prev) => {
 					const next = structuredClone(prev);
@@ -1818,10 +1939,33 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 			};
 			return (
 				<div className="space-y-2.5 text-xs">
-					<div className="font-bold text-stone-100">
-						{item.label ?? item.id ?? `Item #${selectedIndex + 1}`}
+					<div className="flex items-center justify-between gap-2">
+						<span className="font-bold text-stone-100">
+							{item.label ?? item.id ?? `Item #${selectedIndex + 1}`}
+						</span>
+						<span className="font-mono text-[10px] text-stone-400">ID: {item.id ?? "none"}</span>
 					</div>
 					{layerSelector((layerId) => updateBox({ layerId }))}
+					<div className="grid grid-cols-2 gap-1.5">
+						<label className="text-[11px] text-stone-400">
+							ID (Routine Target)
+							<input
+								type="text"
+								value={item.id ?? ""}
+								onChange={(e) => updateBox({ id: e.target.value })}
+								className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
+							/>
+						</label>
+						<label className="text-[11px] text-stone-400">
+							Label
+							<input
+								type="text"
+								value={item.label ?? ""}
+								onChange={(e) => updateBox({ label: e.target.value })}
+								className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 text-stone-100"
+							/>
+						</label>
+					</div>
 					<div className="grid grid-cols-3 gap-1.5">
 						{(["X", "Y", "Z"] as const).map((axis, i) => (
 							<label key={axis} className="text-[11px] text-stone-400">
@@ -1859,32 +2003,43 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 							</label>
 						))}
 					</div>
-					<div className="grid grid-cols-2 gap-2">
-						<label className="text-[11px] text-stone-400">
-							Rot Y (rad)
-							<input
-								type="number"
-								step={0.1}
-								value={item.rotY ?? 0}
-								onChange={(e) => updateBox({ rotY: clampNum(Number(e.target.value)) })}
-								className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
-							/>
-						</label>
-						<label className="text-[11px] text-stone-400">
-							Material
-							<select
-								value={item.material}
-								onChange={(e) => updateBox({ material: e.target.value })}
-								className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 text-stone-100"
-							>
-								{HOUSE_MATERIALS.map((m) => (
-									<option key={m} value={m}>
-										{m}
-									</option>
-								))}
-							</select>
-						</label>
+					<div className="grid grid-cols-3 gap-1.5">
+						{(["X°", "Y°", "Z°"] as const).map((lbl, i) => (
+							<label key={lbl} className="text-[11px] text-stone-400">
+								Rot {lbl}
+								<input
+									type="number"
+									step={5}
+									data-testid={`house-box-rot-${i}`}
+									value={curRotDeg[i]}
+									onChange={(e) => {
+										const nextDeg: [number, number, number] = [...curRotDeg] as [number, number, number];
+										nextDeg[i] = RotationDegreesUtils.roundDeg(Number(e.target.value) || 0);
+										updateBox({
+											rotDeg: nextDeg,
+											rotY: clampNum(RotationDegreesUtils.degToRad(nextDeg[1])),
+											rot: undefined,
+										});
+									}}
+									className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
+								/>
+							</label>
+						))}
 					</div>
+					<label className="block text-[11px] text-stone-400">
+						Material
+						<select
+							value={item.material}
+							onChange={(e) => updateBox({ material: e.target.value })}
+							className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 text-stone-100"
+						>
+							{HOUSE_MATERIALS.map((m) => (
+								<option key={m} value={m}>
+									{m}
+								</option>
+							))}
+						</select>
+					</label>
 					<label className="flex items-center gap-2 text-xs text-stone-300">
 						<input
 							type="checkbox"
@@ -1894,6 +2049,138 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 						/>
 						<span>Fixture &amp; Cable Mountable Surface</span>
 					</label>
+
+					{/* Collider Component */}
+					<div className="space-y-1.5 rounded border border-emerald-500/30 bg-emerald-950/20 p-2">
+						<label className="flex items-center justify-between text-[11px] font-semibold text-emerald-300">
+							<span>Collider Component</span>
+							<input
+								type="checkbox"
+								data-testid="house-el-collider-toggle"
+								checked={Boolean(item.collider?.enabled)}
+								onChange={(e) =>
+									updateBox({
+										collider: e.target.checked
+											? {
+													enabled: true,
+													offset: item.collider?.offset ?? [0, 0, 0],
+													size: item.collider?.size ?? [...item.size],
+													rotDeg: item.collider?.rotDeg ?? [0, 0, 0],
+													isTrigger: item.collider?.isTrigger ?? false,
+												}
+											: { ...(item.collider ?? {}), enabled: false },
+									})
+								}
+								className="h-3.5 w-3.5 accent-emerald-500"
+							/>
+						</label>
+						{item.collider?.enabled && (
+							<div className="space-y-1.5">
+								<div className="grid grid-cols-3 gap-1">
+									{(["Off X", "Off Y", "Off Z"] as const).map((lbl, i) => (
+										<label key={lbl} className="text-[10px] text-stone-400">
+											{lbl}
+											<input
+												type="number"
+												step={0.05}
+												value={item.collider?.offset?.[i] ?? 0}
+												onChange={(e) => {
+													const off: [number, number, number] = [
+														...(item.collider?.offset ?? [0, 0, 0]),
+													] as [number, number, number];
+													off[i] = clampNum(Number(e.target.value));
+													updateBox({ collider: { ...item.collider!, offset: off } });
+												}}
+												className="mt-0.5 w-full rounded border border-stone-700 bg-stone-900 px-1 py-0.5 font-mono text-[10px] text-stone-100"
+											/>
+										</label>
+									))}
+								</div>
+								<div className="grid grid-cols-3 gap-1">
+									{(["Col W", "Col H", "Col D"] as const).map((lbl, i) => (
+										<label key={lbl} className="text-[10px] text-stone-400">
+											{lbl}
+											<input
+												type="number"
+												step={0.05}
+												min={0.05}
+												value={item.collider?.size?.[i] ?? item.size[i]}
+												onChange={(e) => {
+													const sz: [number, number, number] = [
+														...(item.collider?.size ?? item.size),
+													] as [number, number, number];
+													sz[i] = Math.max(0.05, clampNum(Number(e.target.value), 0.1));
+													updateBox({ collider: { ...item.collider!, size: sz } });
+												}}
+												className="mt-0.5 w-full rounded border border-stone-700 bg-stone-900 px-1 py-0.5 font-mono text-[10px] text-stone-100"
+											/>
+										</label>
+									))}
+								</div>
+								<label className="flex items-center gap-1.5 text-[10px] text-stone-300">
+									<input
+										type="checkbox"
+										checked={Boolean(item.collider.isTrigger)}
+										onChange={(e) =>
+											updateBox({ collider: { ...item.collider!, isTrigger: e.target.checked } })
+										}
+										className="h-3 w-3 accent-emerald-500"
+									/>
+									<span>Trigger only (non-blocking volume)</span>
+								</label>
+							</div>
+						)}
+					</div>
+
+					{/* Interactable Component */}
+					<div className="space-y-1.5 rounded border border-stone-700 bg-stone-900/50 p-2">
+						<label className="flex items-center justify-between text-[11px] font-semibold text-stone-200">
+							<span>Interactable Component</span>
+							<input
+								type="checkbox"
+								checked={Boolean(item.interactable?.enabled)}
+								onChange={(e) =>
+									updateBox({
+										interactable: e.target.checked
+											? {
+													enabled: true,
+													label: item.interactable?.label ?? item.label ?? "Interact",
+													outlineColor: item.interactable?.outlineColor ?? "#ffffff",
+													routineId: item.interactable?.routineId ?? "",
+												}
+											: { ...(item.interactable ?? {}), enabled: false },
+									})
+								}
+								className="h-3.5 w-3.5 accent-amber-500"
+							/>
+						</label>
+						{item.interactable?.enabled && (
+							<div className="grid grid-cols-2 gap-1.5">
+								<label className="text-[10px] text-stone-400">
+									Hover Label
+									<input
+										type="text"
+										value={item.interactable.label ?? ""}
+										onChange={(e) =>
+											updateBox({ interactable: { ...item.interactable!, label: e.target.value } })
+										}
+										className="mt-0.5 w-full rounded border border-stone-700 bg-stone-950 px-1.5 py-0.5 text-[10px] text-stone-100"
+									/>
+								</label>
+								<label className="text-[10px] text-stone-400">
+									Routine ID
+									<input
+										type="text"
+										value={item.interactable.routineId ?? ""}
+										onChange={(e) =>
+											updateBox({ interactable: { ...item.interactable!, routineId: e.target.value } })
+										}
+										className="mt-0.5 w-full rounded border border-stone-700 bg-stone-950 px-1.5 py-0.5 font-mono text-[10px] text-stone-100"
+									/>
+								</label>
+							</div>
+						)}
+					</div>
 				</div>
 			);
 		}
@@ -1907,6 +2194,7 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 			const sx = clampNum(col.maxX - col.minX, 0.2);
 			const sy = clampNum(col.maxY - col.minY, 0.2);
 			const sz = clampNum(col.maxZ - col.minZ, 0.2);
+			const curRotDeg = RotationDegreesUtils.resolveEulerDegrees(col.rotDeg, undefined, col.rotY);
 
 			const updateCol = (patch: Partial<HouseLoaderTypes.HouseColliderDef>) => {
 				setBundle((prev) => {
@@ -2013,6 +2301,27 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 							/>
 						</label>
 					</div>
+					<div className="grid grid-cols-3 gap-1.5">
+						{(["X°", "Y°", "Z°"] as const).map((lbl, i) => (
+							<label key={lbl} className="text-[11px] text-stone-400">
+								Rot {lbl}
+								<input
+									type="number"
+									step={5}
+									value={curRotDeg[i]}
+									onChange={(e) => {
+										const nextDeg: [number, number, number] = [...curRotDeg] as [number, number, number];
+										nextDeg[i] = RotationDegreesUtils.roundDeg(Number(e.target.value) || 0);
+										updateCol({
+											rotDeg: nextDeg,
+											rotY: clampNum(RotationDegreesUtils.degToRad(nextDeg[1])),
+										});
+									}}
+									className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
+								/>
+							</label>
+						))}
+					</div>
 					<label className="flex items-center gap-2 text-xs text-stone-200">
 						<input
 							type="checkbox"
@@ -2029,6 +2338,7 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 		if (category === "windows") {
 			const wItem = bundle.geometry.windows[selectedIndex];
 			if (!wItem) return <div className="text-xs text-stone-400">No window selected.</div>;
+			const curRotDeg = RotationDegreesUtils.resolveEulerDegrees(wItem.rotDeg, undefined, wItem.rotY);
 			const updateWin = (patch: Partial<HouseLoaderTypes.HouseWindowDef>) => {
 				setBundle((prev) => {
 					const next = structuredClone(prev);
@@ -2057,7 +2367,7 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 							</label>
 						))}
 					</div>
-					<div className="grid grid-cols-3 gap-1.5">
+					<div className="grid grid-cols-2 gap-1.5">
 						<label className="text-[11px] text-stone-400">
 							Width
 							<input
@@ -2080,16 +2390,27 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 								className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
 							/>
 						</label>
-						<label className="text-[11px] text-stone-400">
-							Rot Y
-							<input
-								type="number"
-								step={0.1}
-								value={wItem.rotY}
-								onChange={(e) => updateWin({ rotY: clampNum(Number(e.target.value)) })}
-								className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
-							/>
-						</label>
+					</div>
+					<div className="grid grid-cols-3 gap-1.5">
+						{(["X°", "Y°", "Z°"] as const).map((lbl, i) => (
+							<label key={lbl} className="text-[11px] text-stone-400">
+								Rot {lbl}
+								<input
+									type="number"
+									step={5}
+									value={curRotDeg[i]}
+									onChange={(e) => {
+										const nextDeg: [number, number, number] = [...curRotDeg] as [number, number, number];
+										nextDeg[i] = RotationDegreesUtils.roundDeg(Number(e.target.value) || 0);
+										updateWin({
+											rotDeg: nextDeg,
+											rotY: clampNum(RotationDegreesUtils.degToRad(nextDeg[1])),
+										});
+									}}
+									className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
+								/>
+							</label>
+						))}
 					</div>
 				</div>
 			);
@@ -2140,6 +2461,13 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 		if (category === "rooms") {
 			const rm = bundle.meta.rooms[selectedIndex];
 			if (!rm) return <div className="text-xs text-stone-400">No room selected.</div>;
+			const cx = clampNum((rm.minX + rm.maxX) * 0.5);
+			const cy = clampNum((rm.minY + rm.maxY) * 0.5);
+			const cz = clampNum((rm.minZ + rm.maxZ) * 0.5);
+			const sx = clampNum(Math.max(0.2, rm.maxX - rm.minX), 1);
+			const sy = clampNum(Math.max(0.2, rm.maxY - rm.minY), 1);
+			const sz = clampNum(Math.max(0.2, rm.maxZ - rm.minZ), 1);
+			const curRotDeg = RotationDegreesUtils.resolveEulerDegrees(rm.rotDeg);
 			const updateRoom = (patch: Partial<HouseLoaderTypes.RoomBoundsDef>) => {
 				setBundle((prev) => {
 					const next = structuredClone(prev);
@@ -2170,20 +2498,127 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 							/>
 						</label>
 					</div>
-					<div className="grid grid-cols-2 gap-1.5">
-						{(["minX", "maxX", "minY", "maxY", "minZ", "maxZ"] as const).map((field) => (
-							<label key={field} className="text-[11px] text-stone-400">
-								{field}
+					<div className="grid grid-cols-3 gap-1.5">
+						<label className="text-[11px] text-stone-400">
+							Pos X
+							<input
+								type="number"
+								step={0.25}
+								value={cx}
+								onChange={(e) => {
+									const v = clampNum(Number(e.target.value));
+									updateRoom({ minX: clampNum(v - sx * 0.5), maxX: clampNum(v + sx * 0.5) });
+								}}
+								className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
+							/>
+						</label>
+						<label className="text-[11px] text-stone-400">
+							Pos Y
+							<input
+								type="number"
+								step={0.25}
+								value={cy}
+								onChange={(e) => {
+									const v = clampNum(Number(e.target.value));
+									updateRoom({ minY: clampNum(v - sy * 0.5), maxY: clampNum(v + sy * 0.5) });
+								}}
+								className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
+							/>
+						</label>
+						<label className="text-[11px] text-stone-400">
+							Pos Z
+							<input
+								type="number"
+								step={0.25}
+								value={cz}
+								onChange={(e) => {
+									const v = clampNum(Number(e.target.value));
+									updateRoom({ minZ: clampNum(v - sz * 0.5), maxZ: clampNum(v + sz * 0.5) });
+								}}
+								className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
+							/>
+						</label>
+					</div>
+					<div className="grid grid-cols-3 gap-1.5">
+						<label className="text-[11px] text-stone-400">
+							Size W
+							<input
+								type="number"
+								step={0.25}
+								min={0.4}
+								data-testid="room-size-w"
+								value={sx}
+								onChange={(e) => {
+									const h = Math.max(0.2, clampNum(Number(e.target.value)) * 0.5);
+									updateRoom({ minX: clampNum(cx - h), maxX: clampNum(cx + h) });
+								}}
+								className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
+							/>
+						</label>
+						<label className="text-[11px] text-stone-400">
+							Size H
+							<input
+								type="number"
+								step={0.25}
+								min={0.4}
+								value={sy}
+								onChange={(e) => {
+									const h = Math.max(0.2, clampNum(Number(e.target.value)) * 0.5);
+									updateRoom({ minY: clampNum(cy - h), maxY: clampNum(cy + h) });
+								}}
+								className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
+							/>
+						</label>
+						<label className="text-[11px] text-stone-400">
+							Size D
+							<input
+								type="number"
+								step={0.25}
+								min={0.4}
+								value={sz}
+								onChange={(e) => {
+									const h = Math.max(0.2, clampNum(Number(e.target.value)) * 0.5);
+									updateRoom({ minZ: clampNum(cz - h), maxZ: clampNum(cz + h) });
+								}}
+								className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
+							/>
+						</label>
+					</div>
+					<div className="grid grid-cols-3 gap-1.5">
+						{(["X°", "Y°", "Z°"] as const).map((lbl, i) => (
+							<label key={lbl} className="text-[11px] text-stone-400">
+								Rot {lbl}
 								<input
 									type="number"
-									step={0.25}
-									value={rm[field]}
-									onChange={(e) => updateRoom({ [field]: clampNum(Number(e.target.value)) })}
+									step={5}
+									value={curRotDeg[i]}
+									onChange={(e) => {
+										const nextDeg: [number, number, number] = [...curRotDeg] as [number, number, number];
+										nextDeg[i] = RotationDegreesUtils.roundDeg(Number(e.target.value) || 0);
+										updateRoom({ rotDeg: nextDeg });
+									}}
 									className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
 								/>
 							</label>
 						))}
 					</div>
+					<details className="rounded border border-stone-800 bg-stone-900/50 p-1.5">
+						<summary className="cursor-pointer text-[10px] text-stone-400">Raw Bounds (min/max)</summary>
+						<div className="mt-1.5 grid grid-cols-2 gap-1.5">
+							{(["minX", "maxX", "minY", "maxY", "minZ", "maxZ"] as const).map((field) => (
+								<label key={field} className="text-[10px] text-stone-400">
+									{field}
+									<input
+										type="number"
+										step={0.25}
+										value={rm[field]}
+										onChange={(e) => updateRoom({ [field]: clampNum(Number(e.target.value)) })}
+										className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-0.5 font-mono text-[10px] text-stone-100"
+									/>
+								</label>
+							))}
+						</div>
+					</details>
 				</div>
 			);
 		}
@@ -2195,9 +2630,28 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 			return liveTransformReadout;
 		}
 		const c = getHouseItemWorldCenter(bundle, category, selectedIndex);
+		let rotDeg: [number, number, number] = [0, 0, 0];
+		if (
+			category === "walls" ||
+			category === "ceilingsAndFloors" ||
+			category === "furnishings" ||
+			category === "upperRailing"
+		) {
+			const it = bundle.geometry[category][selectedIndex];
+			if (it) rotDeg = RotationDegreesUtils.resolveEulerDegrees(it.rotDeg, it.rot, it.rotY);
+		} else if (category === "windows") {
+			const w = bundle.geometry.windows[selectedIndex];
+			if (w) rotDeg = RotationDegreesUtils.resolveEulerDegrees(w.rotDeg, undefined, w.rotY);
+		} else if (category === "colliders") {
+			const col = bundle.geometry.colliders[selectedIndex];
+			if (col) rotDeg = RotationDegreesUtils.resolveEulerDegrees(col.rotDeg, undefined, col.rotY);
+		} else if (category === "rooms") {
+			const rm = bundle.meta.rooms[selectedIndex];
+			if (rm) rotDeg = RotationDegreesUtils.resolveEulerDegrees(rm.rotDeg);
+		}
 		return {
 			pos: [clampNum(c.x), clampNum(c.y), clampNum(c.z)] as [number, number, number],
-			rotYDeg: 0,
+			rotDeg,
 			size: [1, 1, 1] as [number, number, number],
 			activeAxis: axisConstraint === "free" ? null : axisConstraint,
 			dragging: false,
@@ -2376,7 +2830,7 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 								</span>
 							</div>
 							<div className="mt-0.5 text-[10px] text-stone-300">
-								Pos: [{activeDisplayTransform.pos.join(", ")}] · Gizmo Axis:{" "}
+								Pos: [{activeDisplayTransform.pos.join(", ")}] · Rot°: [{activeDisplayTransform.rotDeg.join(", ")}] · Axis:{" "}
 								<strong className="text-emerald-300">
 									{activeDisplayTransform.activeAxis ?? axisConstraint}
 								</strong>

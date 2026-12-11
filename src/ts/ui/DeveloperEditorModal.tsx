@@ -5,13 +5,15 @@ import { KeybindManager } from "../input/KeybindManager";
 import { HouseGeometryEditor } from "./editor/HouseGeometryEditor";
 import { PartAssetEditor } from "./editor/PartAssetEditor";
 import { MissionEditorPanel } from "./editor/MissionEditorPanel";
-import { Building2, ClipboardList, Cpu, Keyboard, Navigation, Trash2, X } from "lucide-react";
+import { SubroutineEditorPanel } from "./editor/SubroutineEditorPanel";
+import { Building2, ClipboardList, Cpu, Keyboard, Navigation, Trash2, Workflow, X } from "lucide-react";
 
 export interface DeveloperEditorModalProps {
 	activeHouseId: string;
 	onHouseSaved: (bundle: HouseLoaderTypes.LoadedHouseBundle) => void;
 	onPartSaved: (partId: string) => void;
 	onMissionSaved: (missionId: string) => void;
+	onRoutineSaved?: (routineId: string) => void;
 	onPlaytestMission: (missionId: string) => void;
 	onClearCustomContent: () => void;
 	onClose: () => void;
@@ -22,16 +24,17 @@ export const DeveloperEditorModal: React.FC<DeveloperEditorModalProps> = ({
 	onHouseSaved,
 	onPartSaved,
 	onMissionSaved,
+	onRoutineSaved,
 	onPlaytestMission,
 	onClearCustomContent,
 	onClose,
 }) => {
-	const [workspace, setWorkspace] = useState<"house" | "navmesh" | "parts" | "missions">("house");
+	const [workspace, setWorkspace] = useState<"house" | "navmesh" | "parts" | "missions" | "routines">("house");
 	const [activeKeybindGroup, setActiveKeybindGroup] = useState(() => KeybindManager.getActiveGroupId());
 	const summary = DeveloperContentStore.getSummary();
 
 	useEffect(() => {
-		if (workspace === "missions") {
+		if (workspace === "missions" || workspace === "routines") {
 			KeybindManager.setActiveGroup("mission_editor");
 		} else if (workspace === "parts") {
 			KeybindManager.setActiveGroup("part_editor");
@@ -60,7 +63,7 @@ export const DeveloperEditorModal: React.FC<DeveloperEditorModalProps> = ({
 							Developer Studio &amp; World Editor
 						</h2>
 						<p className="text-[11px] text-stone-400">
-							Custom Saved: {summary.houseCount} Houses · {summary.partCount} Parts · {summary.missionCount} Missions
+							Custom Saved: {summary.houseCount} Houses · {summary.partCount} Parts · {summary.missionCount} Missions · {summary.routineCount} Routines
 						</p>
 					</div>
 
@@ -117,6 +120,19 @@ export const DeveloperEditorModal: React.FC<DeveloperEditorModalProps> = ({
 							<ClipboardList className="h-3.5 w-3.5" />
 							<span>Mission Editor</span>
 						</button>
+						<button
+							type="button"
+							data-testid="dev-tab-routines"
+							onClick={() => setWorkspace("routines")}
+							className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+								workspace === "routines"
+									? "bg-amber-500 text-stone-950"
+									: "bg-stone-800 text-stone-300 hover:bg-stone-700"
+							}`}
+						>
+							<Workflow className="h-3.5 w-3.5" />
+							<span>Subroutines</span>
+						</button>
 					</div>
 				</div>
 
@@ -128,7 +144,10 @@ export const DeveloperEditorModal: React.FC<DeveloperEditorModalProps> = ({
 						<Keyboard className="h-3 w-3 text-sky-400" />
 						<span>Keybind Group: {activeKeybindGroup}</span>
 					</div>
-					{(summary.houseCount > 0 || summary.partCount > 0 || summary.missionCount > 0) && (
+					{(summary.houseCount > 0 ||
+						summary.partCount > 0 ||
+						summary.missionCount > 0 ||
+						summary.routineCount > 0) && (
 						<button
 							type="button"
 							onClick={onClearCustomContent}
@@ -168,6 +187,9 @@ export const DeveloperEditorModal: React.FC<DeveloperEditorModalProps> = ({
 						onMissionSaved={onMissionSaved}
 						onPlaytestMission={onPlaytestMission}
 					/>
+				)}
+				{workspace === "routines" && (
+					<SubroutineEditorPanel onRoutineSaved={onRoutineSaved} />
 				)}
 			</div>
 		</div>

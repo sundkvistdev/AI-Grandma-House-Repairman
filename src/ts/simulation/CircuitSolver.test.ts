@@ -20,6 +20,8 @@ import { PartSubpartUtils } from "./PartSubpartUtils";
 import { GraphicsSettings } from "./GraphicsSettings";
 import { KeybindManager } from "../input/KeybindManager";
 import { EditorLayerUtils } from "../editor/EditorLayerUtils";
+import { RotationDegreesUtils } from "./RotationDegreesUtils";
+import { RoutineSystem } from "./RoutineSystem";
 
 function makeFixture(
 	partial: Partial<ElectricalCatalogTypes.PlacedFixture> & {
@@ -868,6 +870,182 @@ test("EditorLayerUtils handles layer creation, ID renaming migration, deletion, 
 	assert.ok(deleted.fallbackId.length > 0);
 	assert.ok(assignedIds.every((id) => id !== "lighting_fx"));
 });
+
+test("RotationDegreesUtils resolves 3-axis degree and legacy radian fallbacks accurately", () => {
+	assert.deepEqual(RotationDegreesUtils.resolveEulerDegrees([45, -90, 15]), [45, -90, 15]);
+	assert.deepEqual(
+		RotationDegreesUtils.resolveEulerDegrees(undefined, [Math.PI / 2, -Math.PI, 0]),
+		[90, -180, 0],
+	);
+	assert.deepEqual(
+		RotationDegreesUtils.resolveEulerDegrees(undefined, undefined, Math.PI / 4),
+		[0, 45, 0],
+	);
+	const rads = RotationDegreesUtils.resolveEulerRadians([90, 180, -45]);
+	assert.ok(Math.abs(rads[0] - Math.PI / 2) < 1e-5);
+	assert.ok(Math.abs(rads[1] - Math.PI) < 1e-5);
+	assert.ok(Math.abs(rads[2] + Math.PI / 4) < 1e-5);
+});
+
+test("HouseLayout resolves rotated OBB rooms, element collider components, and nested part colliders", () => {
+	const baseHouse = HouseLayout.getHouseBundle();
+	const customHouse = structuredClone(baseHouse);
+	customHouse.meta.id = "test_room_comp_house";
+	customHouse.meta.rooms = [
+		{
+			id: "diag_room",
+			label: "Diagonal Studio",
+			minX: -2,
+			maxX: 2,
+			minY: 0,
+			maxY: 3,
+			minZ: -1,
+			maxZ: 1,
+			rotDeg: [0, 45, 0],
+		},
+	];
+	customHouse.geometry.furnishings.push({
+		id: "desk_with_comp",
+		size: [1.0, 0.8, 0.6],
+		pos: [0, 0.4, 0],
+		rotDeg: [0, 0, 0],
+		material: "trimWood",
+		collider: {
+			enabled: true,
+			offset: [0, 0, 0],
+			size: [1.2, 1.0, 0.8],
+		},
+	});
+	HouseLayout.setActiveHouse("test_room_comp_house", customHouse);
+
+	// Diagonal point (1.4, 1.0, -1.4) lies inside the 45°-rotated 4x2 box (long local X axis)!
+	assert.equal(HouseLayout.getRoomAt({ x: 1.4, y: 1.0, z: -1.4 }), "diag_room");
+	// Whereas unrotated bounding box would misclassify (-2.5, 1, 2.5) if axis-aligned — check outside rotated Z face:
+	assert.equal(HouseLayout.getRoomAt({ x: 1.6, y: 1.0, z: 1.6 }), "exterior");
+
+	// Element collider component adds to wall/furnishing colliders
+	const allCols = HouseLayout.getWallColliders();
+	assert.ok(allCols.some((c) => c.id === "desk_with_comp_comp"));
+
+	// Verify nested "empty" pivot + "collider" subpart + "interactable" metadata extraction
+	DeveloperContentStore.clearAllCustomContent();
+	DeveloperContentStore.saveCustomPart(
+		{
+			id: "nested_pivot_unit",
+			kind: "appliance",
+			name: "Nested Pivot Control Unit",
+			description: "Test nested hierarchy & collider subpart",
+			price: 55,
+			lidName: "Panel",
+			interactable: {
+				enabled: true,
+				label: "Toggle Control Hinge",
+				outlineColor: "#ffffff",
+				routineId: "sample_door_toggle",
+			},
+			terminals: [
+				{ id: "L", label: "L", roleHint: "live", uiX: 100, uiY: 120 },
+				{ id: "N", label: "N", roleHint: "neutral", uiX: 240, uiY: 120 },
+			],
+			geometryFile: "nested_pivot_unit_geometry.json",
+		},
+		{
+			hitboxSize: [0.3, 0.3, 0.2],
+			terminalPostMode: "linear",
+			colliders: [{ id: "explicit_base_col", pos: [0, 0, 0.05], size: [0.28, 0.28, 0.16], enabled: true }],
+			elements: [{ role: "base", shape: "box", material: "steelBrushed", pos: [0, 0, 0.02], size: [0.24, 0.24, 0.04] }],
+			subparts: [
+				{
+					id: "hinge_empty",
+					type: "subpart",
+					template: "empty",
+					pos: [-0.1, 0, 0.05],
+					rotDeg: [0, 30, 0],
+					children: [
+						{
+							id: "door_col",
+							type: "subpart",
+							template: "collider",
+							pos: [0.1, 0, 0.02],
+							rotDeg: [0, 15, 0],
+							templateArgs: { size: [0.2, 0.2, 0.08], colliderEnabled: true },
+						},
+					],
+				},
+			],
+		},
+	);
+	ElectricalCatalog.reloadRegistry();
+
+	const meta = ElectricalCatalog.PART_REGISTRY.appliances.nested_pivot_unit;
+	const geo = ElectricalCatalog.PART_REGISTRY.applianceGeometries.nested_pivot_unit;
+	const cols = PartSubpartUtils.collectPartColliderComponents(geo);
+	assert.equal(cols.length, 2);
+	assert.ok(Math.abs(cols[1].pos[0] - 0) < 1e-6);
+	assert.deepEqual(cols[1].rotDeg, [0, 15, 0]);
+
+	const interactInfo = PartSubpartUtils.extractPartInteractableInfo(meta, geo);
+	assert.equal(interactInfo?.enabled, true);
+	assert.equal(interactInfo?.label, "Toggle Control Hinge");
+
+	const placed = makeFixture({
+		id: "pivot_fx_1",
+		kind: "appliance",
+		subType: "nested_pivot_unit",
+		position: { x: 0, y: 1.2, z: 0 },
+		normal: { x: 0, y: 0, z: 1 },
+	});
+	const dynCols = HouseLayout.buildPlacedFixtureColliders([placed]);
+	assert.equal(dynCols.length, 2);
+
+	DeveloperContentStore.clearAllCustomContent();
+	ElectricalCatalog.reloadRegistry();
+	HouseLayout.setActiveHouse("house0");
+});
+
+test("RoutineSystem executes JSON subroutines: rotate_object (degrees), if, call_subroutine, context_message, and hint", () => {
+	const rotated: Array<{ targetId: string; rotDeg: [number, number, number]; mode: string }> = [];
+	const contextMessages: Array<{ title: string; message: string }> = [];
+	const hints: Array<{ message: string; timeoutSec: number }> = [];
+
+	const rs = new RoutineSystem({
+		rotateObject: (targetId, rotDeg, mode) => rotated.push({ targetId, rotDeg, mode }),
+		onContextMessage: (m) => contextMessages.push({ title: m.title, message: m.message }),
+		onHint: (h) => hints.push({ message: h.message, timeoutSec: h.timeoutSec }),
+	});
+
+	assert.ok(rs.listRoutines().some((r) => r.id === "sample_door_toggle"));
+	assert.ok(rs.listRoutines().some((r) => r.id === "safety_notice"));
+
+	// First execution: door_open undefined/false -> opens to [0, 90, 0] and emits hint
+	const res1 = rs.executeRoutine("sample_door_toggle");
+	assert.equal(res1.ok, true);
+	assert.equal(rs.getSignal("door_open"), true);
+	assert.deepEqual(rotated[rotated.length - 1], {
+		targetId: "front_door",
+		rotDeg: [0, 90, 0],
+		mode: "set",
+	});
+	assert.ok(hints.some((h) => h.timeoutSec === 2.5));
+
+	// Second execution: door_open == true -> closes back to [0, 0, 0]
+	const res2 = rs.executeRoutine("sample_door_toggle");
+	assert.equal(res2.ok, true);
+	assert.equal(rs.getSignal("door_open"), false);
+	assert.deepEqual(rotated[rotated.length - 1], {
+		targetId: "front_door",
+		rotDeg: [0, 0, 0],
+		mode: "set",
+	});
+
+	// Notice routine triggers blocking context_message + transient hint
+	const resNotice = rs.executeRoutine("safety_notice");
+	assert.equal(resNotice.ok, true);
+	assert.equal(contextMessages.length, 1);
+	assert.equal(contextMessages[0].title, "Workshop Procedure");
+	assert.ok(hints.some((h) => h.timeoutSec === 3.5));
+});
+
 
 
 

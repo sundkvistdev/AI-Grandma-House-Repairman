@@ -27,6 +27,9 @@ import { GraphicsSettingsTypes } from "./simulation/GraphicsSettingsTypes";
 import { DeveloperContentStore } from "./simulation/DeveloperContentStore";
 import { GrandmaPathfinder } from "./simulation/GrandmaPathfinder";
 import { KeybindManager } from "./input/KeybindManager";
+import { RoutineSystem } from "./simulation/RoutineSystem";
+import { RoutineSystemTypes } from "./simulation/RoutineSystemTypes";
+import { PartSubpartUtils } from "./simulation/PartSubpartUtils";
 
 const TOOL_ORDER: ElectricalCatalogTypes.ToolMode[] = [
 	"hand",
@@ -137,6 +140,10 @@ export const GameApp: React.FC = () => {
 	const [grandmaShocked, setGrandmaShocked] = useState<boolean>(false);
 	const [grandmaPassed, setGrandmaPassed] = useState<boolean>(false);
 	const [elapsedSec, setElapsedSec] = useState<number>(0);
+	const [activeContextMessage, setActiveContextMessage] = useState<RoutineSystemTypes.ActiveContextMessage | null>(null);
+	const [activeHint, setActiveHint] = useState<RoutineSystemTypes.ActiveHintMessage | null>(null);
+	const routineSystemRef = useRef<RoutineSystem | null>(null);
+	const hintTimerRef = useRef<number | null>(null);
 	const [outcomeResult, setOutcomeResult] = useState<{
 		victory: boolean;
 		reason: string;
@@ -190,6 +197,7 @@ export const GameApp: React.FC = () => {
 			saveLoadOpen ||
 			cheatConsoleOpen ||
 			devEditorOpen ||
+			activeContextMessage !== null ||
 			altPointerUnlocked
 		) {
 			document.exitPointerLock?.();
@@ -203,8 +211,37 @@ export const GameApp: React.FC = () => {
 		saveLoadOpen,
 		cheatConsoleOpen,
 		devEditorOpen,
+		activeContextMessage,
 		altPointerUnlocked,
 	]);
+
+	useEffect(() => {
+		if (!routineSystemRef.current) {
+			routineSystemRef.current = new RoutineSystem();
+		}
+		routineSystemRef.current.setHandlers({
+			rotateObject: (targetId, rotDeg, mode) => {
+				viewportRef.current?.rotateTargetObjectDegrees(targetId, rotDeg, mode);
+			},
+			onContextMessage: (msg) => {
+				setActiveContextMessage(msg);
+			},
+			onHint: (hint) => {
+				setActiveHint(hint);
+				if (hintTimerRef.current !== null) {
+					window.clearTimeout(hintTimerRef.current);
+				}
+				hintTimerRef.current = window.setTimeout(() => {
+					setActiveHint((cur) => (cur?.id === hint.id ? null : cur));
+				}, Math.max(250, hint.timeoutSec * 1000));
+			},
+		});
+		return () => {
+			if (hintTimerRef.current !== null) {
+				window.clearTimeout(hintTimerRef.current);
+			}
+		};
+	}, []);
 
 	const showWarningToast = useCallback((text: string) => {
 		transientWarningRef.current = { text, expiresAt: performance.now() + 2400 };
@@ -235,6 +272,7 @@ export const GameApp: React.FC = () => {
 		cash,
 		elapsedSec,
 		grandmaPassed,
+		activeContextMessage,
 	});
 	stateRef.current = {
 		missionId,
@@ -260,6 +298,7 @@ export const GameApp: React.FC = () => {
 		cash,
 		elapsedSec,
 		grandmaPassed,
+		activeContextMessage,
 	};
 
 	const startShift = useCallback(() => {
@@ -625,6 +664,10 @@ export const GameApp: React.FC = () => {
 				triggerGrandmaInspection();
 			},
 
+			onInteractRoutineTarget: (routineId) => {
+				routineSystemRef.current?.executeRoutine(routineId);
+			},
+
 			onInteractCable: (cableId, button) => {
 				const s = stateRef.current;
 				if (s.tool === "tagger" && button === "left") {
@@ -696,6 +739,7 @@ export const GameApp: React.FC = () => {
 
 			onFrameSimTick: (dt) => {
 				const s = stateRef.current;
+				if (s.activeContextMessage) return;
 				setElapsedSec((prev) => prev + dt);
 
 				// Check for critical short circuit or wire overload in real time
@@ -1055,6 +1099,14 @@ export const GameApp: React.FC = () => {
 						setWiringFixtureId(fx.id);
 						return;
 					}
+					if (button === "left") {
+						const partMeta = ElectricalCatalog.getMetaForFixture(fx);
+						const partGeo = ElectricalCatalog.getGeometryForFixture(fx);
+						const interactInfo = PartSubpartUtils.extractPartInteractableInfo(partMeta, partGeo);
+						if (interactInfo?.enabled && interactInfo.routineId) {
+							routineSystemRef.current?.executeRoutine(interactInfo.routineId);
+						}
+					}
 					if (fx.kind === "breaker") {
 						const nextOn = !fx.leftRockerOn;
 						setFixtures((prev) =>
@@ -1167,7 +1219,8 @@ export const GameApp: React.FC = () => {
 				settingsOpen ||
 				saveLoadOpen ||
 				cheatConsoleOpen ||
-				devEditorOpen,
+				devEditorOpen ||
+				activeContextMessage !== null,
 			tool,
 			timeOfDay,
 			selectedInventoryItem: selItem,
@@ -1190,6 +1243,7 @@ export const GameApp: React.FC = () => {
 		saveLoadOpen,
 		cheatConsoleOpen,
 		devEditorOpen,
+		activeContextMessage,
 		tool,
 		timeOfDay,
 		inventory,
@@ -1214,7 +1268,14 @@ export const GameApp: React.FC = () => {
 		}
 		if (wiringFixtureId) {
 			KeybindManager.setActiveGroup("cad_wiring");
-		} else if (shopOpen || settingsOpen || saveLoadOpen || taggerTarget || cheatConsoleOpen) {
+		} else if (
+			shopOpen ||
+			settingsOpen ||
+			saveLoadOpen ||
+			taggerTarget ||
+			cheatConsoleOpen ||
+			activeContextMessage
+		) {
 			KeybindManager.setActiveGroup("modal_ui");
 		} else {
 			KeybindManager.setActiveGroup("gameplay");
@@ -1227,6 +1288,7 @@ export const GameApp: React.FC = () => {
 		saveLoadOpen,
 		taggerTarget,
 		cheatConsoleOpen,
+		activeContextMessage,
 		cutsceneActive,
 	]);
 
@@ -1296,7 +1358,12 @@ export const GameApp: React.FC = () => {
 
 			if (act === "modal_close" || e.code === "Escape") {
 				e.preventDefault();
-				if (cheatConsoleOpen) {
+				if (activeContextMessage) {
+					setActiveContextMessage(null);
+					if (gameState === "playing") {
+						window.setTimeout(() => viewportRef.current?.requestPointerLockSafe(), 30);
+					}
+				} else if (cheatConsoleOpen) {
 					setCheatConsoleOpen(false);
 					window.setTimeout(() => viewportRef.current?.requestPointerLockSafe(), 30);
 				} else if (saveLoadOpen) {
@@ -1770,6 +1837,14 @@ export const GameApp: React.FC = () => {
 					onTriggerGrandmaWalk={triggerGrandmaInspection}
 					onSkipCutscene={() => finalizeGrandmaInspection()}
 					onRestart={restartHouse}
+					activeContextMessage={activeContextMessage}
+					activeHint={activeHint}
+					onDismissContextMessage={() => {
+						setActiveContextMessage(null);
+						if (gameState === "playing") {
+							window.setTimeout(() => viewportRef.current?.requestPointerLockSafe(), 30);
+						}
+					}}
 				/>
 			)}
 
@@ -1981,6 +2056,9 @@ export const GameApp: React.FC = () => {
 					onMissionSaved={() => {
 						setCatalogRevision((r) => r + 1);
 					}}
+					onRoutineSaved={() => {
+						routineSystemRef.current?.reloadRoutines();
+					}}
 					onPlaytestMission={(targetMissionId) => {
 						setDevEditorOpen(false);
 						setCatalogRevision((r) => r + 1);
@@ -2010,6 +2088,7 @@ export const GameApp: React.FC = () => {
 					onClearCustomContent={() => {
 						DeveloperContentStore.clearAllCustomContent();
 						ElectricalCatalog.reloadRegistry();
+						routineSystemRef.current?.reloadRoutines();
 						HouseLayout.setActiveHouse("house0");
 						GrandmaPathfinder.invalidateCache();
 						setCatalogRevision((r) => r + 1);

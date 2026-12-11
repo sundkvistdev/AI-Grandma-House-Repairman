@@ -1,6 +1,9 @@
+import { ElectricalCatalog } from "./ElectricalCatalog";
 import { ElectricalCatalogTypes } from "./ElectricalCatalogTypes";
 import { HouseLoader } from "./HouseLoader";
 import { HouseLoaderTypes } from "./HouseLoaderTypes";
+import { PartSubpartUtils } from "./PartSubpartUtils";
+import { RotationDegreesUtils } from "./RotationDegreesUtils";
 
 export namespace HouseLayoutTypes {
 	export interface BoxCollider {
@@ -13,6 +16,7 @@ export namespace HouseLayoutTypes {
 		minZ: number;
 		maxZ: number;
 		rotY?: number;
+		rotDeg?: [number, number, number];
 		enabled?: boolean;
 		isFrontDoorCollider?: boolean;
 		sourceElementId?: string;
@@ -34,7 +38,7 @@ function resolveColliderPush2D(
 	const cz = (box.minZ + box.maxZ) * 0.5;
 	const hx = Math.max(0.01, (box.maxX - box.minX) * 0.5);
 	const hz = Math.max(0.01, (box.maxZ - box.minZ) * 0.5);
-	const rot = box.rotY ?? 0;
+	const rot = RotationDegreesUtils.resolveEulerRadians(box.rotDeg, undefined, box.rotY)[1];
 
 	if (Math.abs(rot) < 1e-4) {
 		if (px + r <= box.minX || px - r >= box.maxX || pz + r <= box.minZ || pz - r >= box.maxZ) {
@@ -81,6 +85,40 @@ function resolveColliderPush2D(
 	};
 }
 
+function buildElementComponentCollider(
+	box: HouseLoaderTypes.HouseBoxElement,
+	sourceId: string,
+	fallbackLabel: string,
+): HouseLayoutTypes.BoxCollider | null {
+	const comp = box.collider;
+	if (!comp || !comp.enabled || comp.isTrigger) {
+		return null;
+	}
+	const ox = comp.offset?.[0] ?? 0;
+	const oy = comp.offset?.[1] ?? 0;
+	const oz = comp.offset?.[2] ?? 0;
+	const size = comp.size ?? box.size;
+	const cx = box.pos[0] + ox;
+	const cy = box.pos[1] + oy;
+	const cz = box.pos[2] + oz;
+	const rotDeg = comp.rotDeg ?? RotationDegreesUtils.resolveEulerDegrees(box.rotDeg, box.rot, box.rotY);
+
+	return {
+		id: `comp_col_${sourceId}`,
+		label: box.label ?? fallbackLabel,
+		minX: Number((cx - size[0] * 0.5).toFixed(3)),
+		maxX: Number((cx + size[0] * 0.5).toFixed(3)),
+		minY: Number((cy - size[1] * 0.5).toFixed(3)),
+		maxY: Number((cy + size[1] * 0.5).toFixed(3)),
+		minZ: Number((cz - size[2] * 0.5).toFixed(3)),
+		maxZ: Number((cz + size[2] * 0.5).toFixed(3)),
+		rotDeg,
+		rotY: RotationDegreesUtils.degToRad(rotDeg[1]),
+		enabled: true,
+		sourceElementId: sourceId,
+	};
+}
+
 export const HouseLayout = {
 	ACTIVE_HOUSE,
 	FLOOR_HEIGHT: ACTIVE_HOUSE.meta.floorHeight,
@@ -111,15 +149,37 @@ export const HouseLayout = {
 
 	getRoomAt(pos: ElectricalCatalogTypes.Vec3): ElectricalCatalogTypes.RoomId {
 		for (const room of ACTIVE_HOUSE.meta.rooms) {
-			if (
-				pos.x >= room.minX &&
-				pos.x <= room.maxX &&
-				pos.y >= room.minY &&
-				pos.y <= room.maxY &&
-				pos.z >= room.minZ &&
-				pos.z <= room.maxZ
-			) {
-				return room.id;
+			const rotY = RotationDegreesUtils.resolveEulerRadians(room.rotDeg, undefined, room.rotY)[1];
+			if (Math.abs(rotY) < 1e-4) {
+				if (
+					pos.x >= room.minX &&
+					pos.x <= room.maxX &&
+					pos.y >= room.minY &&
+					pos.y <= room.maxY &&
+					pos.z >= room.minZ &&
+					pos.z <= room.maxZ
+				) {
+					return room.id;
+				}
+			} else {
+				const cx = (room.minX + room.maxX) * 0.5;
+				const cz = (room.minZ + room.maxZ) * 0.5;
+				const hx = (room.maxX - room.minX) * 0.5;
+				const hz = (room.maxZ - room.minZ) * 0.5;
+				const dx = pos.x - cx;
+				const dz = pos.z - cz;
+				const cosR = Math.cos(-rotY);
+				const sinR = Math.sin(-rotY);
+				const lx = dx * cosR - dz * sinR;
+				const lz = dx * sinR + dz * cosR;
+				if (
+					Math.abs(lx) <= hx &&
+					Math.abs(lz) <= hz &&
+					pos.y >= room.minY &&
+					pos.y <= room.maxY
+				) {
+					return room.id;
+				}
 			}
 		}
 		return "exterior";
@@ -168,9 +228,30 @@ export const HouseLayout = {
 	},
 
 	getWallColliders(includeFrontDoor = true): HouseLayoutTypes.BoxCollider[] {
-		return ACTIVE_HOUSE.geometry.colliders.filter(
+		const baseColliders = ACTIVE_HOUSE.geometry.colliders.filter(
 			(c) => c.enabled !== false && (includeFrontDoor || !c.isFrontDoorCollider),
 		);
+		const coveredSourceIds = new Set<string>();
+		for (const c of ACTIVE_HOUSE.geometry.colliders) {
+			if (c.sourceElementId) coveredSourceIds.add(c.sourceElementId);
+		}
+
+		const extra: HouseLayoutTypes.BoxCollider[] = [];
+		const geo = ACTIVE_HOUSE.geometry;
+		const collectFromList = (list: HouseLoaderTypes.HouseBoxElement[], prefix: string) => {
+			list.forEach((item, idx) => {
+				const sid = item.id ?? `${prefix}_${idx}`;
+				if (coveredSourceIds.has(sid)) return;
+				const col = buildElementComponentCollider(item, sid, `${prefix} #${idx + 1}`);
+				if (col) extra.push(col);
+			});
+		};
+		collectFromList(geo.walls, "wall");
+		collectFromList(geo.ceilingsAndFloors, "floor");
+		collectFromList(geo.upperRailing, "rail");
+		collectFromList(geo.furnishings, "furn");
+
+		return extra.length > 0 ? [...baseColliders, ...extra] : baseColliders;
 	},
 
 	buildPlacedFixtureColliders(
@@ -178,7 +259,44 @@ export const HouseLayout = {
 	): HouseLayoutTypes.BoxCollider[] {
 		const out: HouseLayoutTypes.BoxCollider[] = [];
 		for (const f of fixtures) {
-			if (f.kind !== "appliance" || f.exploded) {
+			if (f.exploded) {
+				continue;
+			}
+			const geo = ElectricalCatalog.getGeometryForFixture(f);
+			const partCols = PartSubpartUtils.collectPartColliderComponents(geo);
+
+			if (partCols.length > 0) {
+				// Orient local Z=(0,0,1) along fixture normal cleanly in horizontal plane
+				const yawRad = Math.atan2(f.normal.x, f.normal.z);
+				const cosN = Math.cos(yawRad);
+				const sinN = Math.sin(yawRad);
+
+				for (const pc of partCols) {
+					const worldOffX = pc.pos[0] * cosN + pc.pos[2] * sinN;
+					const worldOffZ = -pc.pos[0] * sinN + pc.pos[2] * cosN;
+					const cx = f.position.x + worldOffX;
+					const cy = f.position.y + pc.pos[1];
+					const cz = f.position.z + worldOffZ;
+					const hx = pc.size[0] * 0.5;
+					const hy = pc.size[1] * 0.5;
+					const hz = pc.size[2] * 0.5;
+					const combinedYawRad = yawRad + RotationDegreesUtils.degToRad(pc.rotDeg[1]);
+					out.push({
+						id: `dyn_${f.id}_${pc.id}`,
+						minX: cx - hx,
+						maxX: cx + hx,
+						minY: cy - hy,
+						maxY: cy + hy,
+						minZ: cz - hz,
+						maxZ: cz + hz,
+						rotY: combinedYawRad,
+						enabled: true,
+					});
+				}
+				continue;
+			}
+
+			if (f.kind !== "appliance") {
 				continue;
 			}
 			const halfX = Math.abs(f.normal.x) > 0.5 ? 0.16 : 0.36;
@@ -273,26 +391,47 @@ export const HouseLayout = {
 			box: HouseLoaderTypes.HouseBoxElement,
 			idPrefix: string,
 			idx: number,
+			defaultEnabled: boolean,
 		) => {
+			if (box.collider && box.collider.enabled === false) {
+				return;
+			}
+			if (box.collider?.isTrigger) {
+				return;
+			}
+			if (!box.collider && !defaultEnabled) {
+				return;
+			}
+			const sourceId = box.id ?? `${idPrefix}_${idx}`;
+			const ox = box.collider?.offset?.[0] ?? 0;
+			const oy = box.collider?.offset?.[1] ?? 0;
+			const oz = box.collider?.offset?.[2] ?? 0;
+			const size = box.collider?.size ?? box.size;
+			const rotDeg =
+				box.collider?.rotDeg ??
+				RotationDegreesUtils.resolveEulerDegrees(box.rotDeg, box.rot, box.rotY);
+
 			out.push({
-				id: box.id ?? `${idPrefix}_${idx}`,
+				id: `col_${sourceId}`,
 				label: box.label ?? `${idPrefix} #${idx + 1}`,
-				minX: Number((box.pos[0] - box.size[0] * 0.5).toFixed(3)),
-				maxX: Number((box.pos[0] + box.size[0] * 0.5).toFixed(3)),
-				minY: Number((box.pos[1] - box.size[1] * 0.5).toFixed(3)),
-				maxY: Number((box.pos[1] + box.size[1] * 0.5).toFixed(3)),
-				minZ: Number((box.pos[2] - box.size[2] * 0.5).toFixed(3)),
-				maxZ: Number((box.pos[2] + box.size[2] * 0.5).toFixed(3)),
-				rotY: box.rotY ?? box.rot?.[1] ?? 0,
+				minX: Number((box.pos[0] + ox - size[0] * 0.5).toFixed(3)),
+				maxX: Number((box.pos[0] + ox + size[0] * 0.5).toFixed(3)),
+				minY: Number((box.pos[1] + oy - size[1] * 0.5).toFixed(3)),
+				maxY: Number((box.pos[1] + oy + size[1] * 0.5).toFixed(3)),
+				minZ: Number((box.pos[2] + oz - size[2] * 0.5).toFixed(3)),
+				maxZ: Number((box.pos[2] + oz + size[2] * 0.5).toFixed(3)),
+				rotDeg,
+				rotY: RotationDegreesUtils.degToRad(rotDeg[1]),
 				enabled: true,
+				sourceElementId: sourceId,
 			});
 		};
 
-		geo.walls.forEach((w, idx) => pushBox(w, "col_wall", idx));
-		geo.upperRailing.forEach((r, idx) => pushBox(r, "col_rail", idx));
+		geo.walls.forEach((w, idx) => pushBox(w, "wall", idx, true));
+		geo.ceilingsAndFloors.forEach((fl, idx) => pushBox(fl, "floor", idx, false));
+		geo.upperRailing.forEach((r, idx) => pushBox(r, "rail", idx, true));
 		geo.furnishings.forEach((f, idx) => {
-			if (f.kind === "rug") return;
-			pushBox(f, "col_furn", idx);
+			pushBox(f, "furn", idx, f.kind !== "rug");
 		});
 
 		const fd = geo.frontDoor;

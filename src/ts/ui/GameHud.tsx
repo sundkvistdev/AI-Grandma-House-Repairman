@@ -1,6 +1,7 @@
 import React from "react";
 import { ElectricalCatalogTypes } from "../simulation/ElectricalCatalogTypes";
 import { CircuitSolverTypes } from "../simulation/CircuitSolverTypes";
+import { RoutineSystemTypes } from "../simulation/RoutineSystemTypes";
 import { CrosshairTargetInfo } from "../world/HouseViewport";
 import {
 	Hand,
@@ -70,6 +71,9 @@ export interface GameHudProps {
 	onTriggerGrandmaWalk: () => void;
 	onSkipCutscene: () => void;
 	onRestart: () => void;
+	activeContextMessage?: RoutineSystemTypes.ActiveContextMessage | null;
+	activeHint?: RoutineSystemTypes.ActiveHintMessage | null;
+	onDismissContextMessage?: () => void;
 }
 
 const TOOL_BUTTONS: Array<{
@@ -123,6 +127,9 @@ export const GameHud: React.FC<GameHudProps> = ({
 	onTriggerGrandmaWalk,
 	onSkipCutscene,
 	onRestart,
+	activeContextMessage,
+	activeHint,
+	onDismissContextMessage,
 }) => {
 	const completedCount = taskStatuses.filter((t) => t.completed).length;
 	const nextTask = tasks.find((t) => !taskStatuses.find((s) => s.taskId === t.id)?.completed);
@@ -341,11 +348,19 @@ export const GameHud: React.FC<GameHudProps> = ({
 						</svg>
 					</div>
 
-					{(crosshair.label || crosshair.warning || crosshair.meterReadout) && (
+					{(crosshair.label || crosshair.interactLabel || crosshair.warning || crosshair.meterReadout) && (
 						<div
 							data-testid="crosshair-tooltip"
 							className="pointer-events-none fixed left-1/2 top-[calc(50%+18px)] -translate-x-1/2 flex max-w-md flex-col items-center gap-1 text-center"
 						>
+							{crosshair.interactLabel && (
+								<div
+									data-testid="crosshair-interact-label"
+									className="rounded border border-white/60 bg-[#0e1116]/95 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-white whitespace-nowrap shadow"
+								>
+									{crosshair.interactLabel}
+								</div>
+							)}
 							{crosshair.label && (
 								<div className="rounded bg-[#0e1116]/90 px-2.5 py-1 text-xs font-semibold text-stone-100 border border-stone-700/80 whitespace-nowrap">
 									{crosshair.label}
@@ -367,6 +382,15 @@ export const GameHud: React.FC<GameHudProps> = ({
 									<span>{crosshair.warning}</span>
 								</div>
 							)}
+						</div>
+					)}
+
+					{activeHint && (
+						<div
+							data-testid="routine-hint-banner"
+							className="pointer-events-none fixed left-1/2 top-20 z-30 -translate-x-1/2 max-w-lg rounded-lg border border-sky-400/60 bg-[#0c1622]/95 px-4 py-2 text-center text-xs font-medium text-sky-100 shadow-xl"
+						>
+							{activeHint.message}
 						</div>
 					)}
 				</>
@@ -562,6 +586,31 @@ export const GameHud: React.FC<GameHudProps> = ({
 								className="flex-1 rounded-lg bg-amber-500 px-4 py-2.5 text-sm font-bold text-stone-950 hover:bg-amber-400"
 							>
 								Try Again
+							</button>
+						</div>
+					</div>
+				</div>
+			)}
+
+			{/* RoutineSystem Blocking Context Message Dialog */}
+			{activeContextMessage && (
+				<div
+					data-testid="routine-context-message-modal"
+					className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+				>
+					<div className="w-full max-w-md rounded-xl border border-stone-600 bg-[#151921] p-6 text-stone-100 shadow-2xl">
+						<h3 className="text-lg font-bold text-amber-300">{activeContextMessage.title}</h3>
+						<p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-stone-200">
+							{activeContextMessage.message}
+						</p>
+						<div className="mt-5 flex justify-end">
+							<button
+								type="button"
+								data-testid="routine-context-dismiss-btn"
+								onClick={onDismissContextMessage}
+								className="rounded-lg bg-amber-500 px-4 py-2 text-xs font-bold text-stone-950 hover:bg-amber-400"
+							>
+								{activeContextMessage.buttonLabel}
 							</button>
 						</div>
 					</div>

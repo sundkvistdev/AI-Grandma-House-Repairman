@@ -1,0 +1,49 @@
+{
+	"id": "sample_door_toggle",
+	"name": "Sample Hinged Door Toggle",
+	"description": "Demonstrates if branching, rotate_object in 3-axis degrees, set_signal, and transient HUD hint.",
+	"steps": [
+		{
+			"type": "if",
+			"signal": "sample_door_open",
+			"operator": "==",
+			"operand": true,
+			"thenSteps": [
+				{
+					"type": "set_signal",
+					"signal": "sample_door_open",
+					"value": false
+				},
+				{
+					"type": "rotate_object",
+					"targetId": "door_pivot",
+					"rotDeg": [0, 0, 0],
+					"mode": "set"
+				},
+				{
+					"type": "hint",
+					"message": "Door closed (0°).",
+					"timeoutSec": 2.5
+				}
+			],
+			"elseSteps": [
+				{
+					"type": "set_signal",
+					"signal": "sample_door_open",
+					"value": true
+				},
+				{
+					"type": "rotate_object",
+					"targetId": "door_pivot",
+					"rotDeg": [0, 85, 0],
+					"mode": "set"
+				},
+				{
+					"type": "hint",
+					"message": "Door swung open 85° on Y axis.",
+					"timeoutSec": 3.0
+				}
+			]
+		}
+	]
+}
