@@ -1,0 +1,20 @@
+{
+	"id": "radiator_electric",
+	"kind": "appliance",
+	"name": "Electric Convector Radiator (2000W)",
+	"codeName": "2kW Convector",
+	"description": "Wall-mounted 2000W (~8.7A) steel convector heater with integrated power rocker and glowing element indicator. Requires PE grounding.",
+	"price": 65,
+	"lidName": "Radiator Junction Cover",
+	"watts": 2000,
+	"ratedAmps": 10,
+	"isConductiveChassis": true,
+	"hasRockerSwitch": true,
+	"terminals": [
+		{ "id": "L", "label": "L (Heater Live)", "roleHint": "live", "uiX": 95, "uiY": 108 },
+		{ "id": "N", "label": "N (Heater Neutral)", "roleHint": "neutral", "uiX": 265, "uiY": 108 },
+		{ "id": "PE", "label": "PE (Steel Chassis)", "roleHint": "earth", "uiX": 180, "uiY": 182 }
+	],
+	"geometryFile": "radiator_electric_geometry.json"
+}
+

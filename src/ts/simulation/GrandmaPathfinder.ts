@@ -1,33 +1,20 @@
 import { ElectricalCatalogTypes } from "./ElectricalCatalogTypes";
 import { HouseLayout } from "./HouseLayout";
+import { HouseLoaderTypes } from "./HouseLoaderTypes";
 
 interface NavNode {
 	id: number;
 	x: number;
 	y: number;
 	z: number;
-	floorTag: "ground" | "upper" | "basement" | "stair";
+	floorTag: "ground" | "upper" | "basement" | "stair" | "custom";
 }
 
 const NAV_RADIUS = 0.28;
 const GRID_STEP = 0.5;
 
 function isPointWalkable(x: number, y: number, z: number): boolean {
-	const colliders = HouseLayout.getWallColliders(false);
-	for (const box of colliders) {
-		if (y + 1.5 <= box.minY || y + 0.25 >= box.maxY) {
-			continue;
-		}
-		if (
-			x + NAV_RADIUS > box.minX &&
-			x - NAV_RADIUS < box.maxX &&
-			z + NAV_RADIUS > box.minZ &&
-			z - NAV_RADIUS < box.maxZ
-		) {
-			return false;
-		}
-	}
-	return true;
+	return !HouseLayout.isPointBlockedByColliders(x, y, z, NAV_RADIUS, false);
 }
 
 function isSegmentClear(a: ElectricalCatalogTypes.Vec3, b: ElectricalCatalogTypes.Vec3): boolean {
@@ -49,7 +36,40 @@ function isSegmentClear(a: ElectricalCatalogTypes.Vec3, b: ElectricalCatalogType
 	return true;
 }
 
-function buildNavGraph(): { nodes: NavNode[]; adj: number[][] } {
+function buildNavGraphFromBundle(bundle: HouseLoaderTypes.LoadedHouseBundle): {
+	nodes: NavNode[];
+	adj: number[][];
+} {
+	const explicit = bundle.meta.navMesh;
+	if (explicit && explicit.nodes.length > 0) {
+		const nodes: NavNode[] = explicit.nodes.map((n, idx) => ({
+			id: idx,
+			x: n.x,
+			y: n.y,
+			z: n.z,
+			floorTag: n.floorTag,
+		}));
+		const idToIdx = new Map<string, number>();
+		explicit.nodes.forEach((n, idx) => idToIdx.set(n.id, idx));
+		const adj: number[][] = Array.from({ length: nodes.length }, () => []);
+		for (const edge of explicit.edges) {
+			const iA = idToIdx.get(edge.a);
+			const iB = idToIdx.get(edge.b);
+			if (iA !== undefined && iB !== undefined && iA !== iB) {
+				if (!adj[iA].includes(iB)) adj[iA].push(iB);
+				if (!adj[iB].includes(iA)) adj[iB].push(iA);
+			}
+		}
+		return { nodes, adj };
+	}
+
+	return buildProceduralGraphForBundle(bundle);
+}
+
+function buildProceduralGraphForBundle(bundle: HouseLoaderTypes.LoadedHouseBundle): {
+	nodes: NavNode[];
+	adj: number[][];
+} {
 	const nodes: NavNode[] = [];
 	const pushNode = (x: number, y: number, z: number, floorTag: NavNode["floorTag"]) => {
 		const rx = Number(x.toFixed(2));
@@ -57,71 +77,95 @@ function buildNavGraph(): { nodes: NavNode[]; adj: number[][] } {
 		const rz = Number(z.toFixed(2));
 		if (!isPointWalkable(rx, ry, rz)) return;
 		const existing = nodes.find(
-			(n) => Math.abs(n.x - rx) < 0.16 && Math.abs(n.y - ry) < 0.2 && Math.abs(n.z - rz) < 0.16,
+			(n) => Math.abs(n.x - rx) < 0.16 && Math.abs(n.y - ry) < 0.25 && Math.abs(n.z - rz) < 0.16,
 		);
 		if (existing) return;
 		nodes.push({ id: nodes.length, x: rx, y: ry, z: rz, floorTag });
 	};
 
-	// Ground floor grid (Vestibule, Porch Entry, Lobby, Kitchen, Bathroom)
-	for (let x = -8.0; x <= 4.0; x += GRID_STEP) {
-		for (let z = -7.0; z <= 8.5; z += GRID_STEP) {
-			const inPorch = z > 7.0 && Math.abs(x) <= 0.5;
-			const inVestibule = z >= 3.0 && z <= 6.8 && Math.abs(x) <= 2.7;
-			const inLobby = z >= -2.8 && z <= 2.8 && x >= -4.2 && x <= 4.2 && !(x >= 1.5 && z < 1.5);
-			const inKitchen = z >= -2.7 && z <= 2.7 && x >= -8.2 && x <= -4.5;
-			const inBath = z >= -7.0 && z <= -3.0 && x >= -4.2 && x <= -1.7;
-			if (inPorch || inVestibule || inLobby || inKitchen || inBath) {
-				pushNode(x, 0, z, "ground");
+	// Scan all declared rooms on the active house
+	for (const room of bundle.meta.rooms) {
+		const yMid = (room.minY + room.maxY) * 0.5;
+		let floorY = 0;
+		let tag: NavNode["floorTag"] = "ground";
+		if (room.maxY <= 0.2) {
+			floorY = -bundle.meta.floorHeight;
+			tag = "basement";
+		} else if (room.minY >= 2.0) {
+			floorY = bundle.meta.floorHeight;
+			tag = "upper";
+		} else if (yMid > 1.5 && room.maxY - room.minY > 4.0) {
+			floorY = 0;
+			tag = "ground";
+		}
+
+		for (let x = room.minX + 0.35; x <= room.maxX - 0.35; x += GRID_STEP) {
+			for (let z = room.minZ + 0.35; z <= room.maxZ - 0.35; z += GRID_STEP) {
+				pushNode(x, floorY, z, tag);
 			}
 		}
 	}
 
-	// Explicit doorway anchor nodes so grid paths never clip door jambs
-	const anchors: Array<[number, number, number, NavNode["floorTag"]]> = [
-		[0, 0, 8.15, "ground"],
-		[0, 0, 7.0, "ground"],
-		[0, 0, 6.2, "ground"],
-		[0, 0, 3.0, "ground"],
-		[3.25, 0, 2.2, "ground"],
-		[-4.5, 0, 0.0, "ground"],
-		[-2.9, 0, -3.0, "ground"],
-		[0, 0, -3.0, "ground"],
-		// Main stairs up (ground -> upper landing)
-		[3.25, 0.0, 1.5, "stair"],
-		[3.25, 0.75, 0.75, "stair"],
-		[3.25, 1.5, 0.0, "stair"],
-		[3.25, 2.25, -0.75, "stair"],
-		[3.25, 3.0, -1.5, "stair"],
-		// Upper floor landing & bedroom doorway
-		[3.25, 3.0, -2.7, "upper"],
-		[1.5, 3.0, -2.7, "upper"],
-		// Basement stairs down
-		[0, 0.0, -3.1, "stair"],
-		[0, -1.5, -4.7, "stair"],
-		[0, -3.0, -6.3, "stair"],
-	];
-	for (const [ax, ay, az, tag] of anchors) {
-		pushNode(ax, ay, az, tag);
-	}
-
-	// Upper floor grid (Landing + Upstairs Bedroom)
-	for (let x = -4.2; x <= 4.2; x += GRID_STEP) {
-		for (let z = -4.2; z <= 0.2; z += GRID_STEP) {
-			const inLanding = x >= 1.5 && z <= -1.6;
-			const inBedroom = x <= 1.5;
-			if (inLanding || inBedroom) {
-				pushNode(x, 3.0, z, "upper");
+	// Sample upper floor zones explicitly if rooms had mixed heights
+	for (const uz of bundle.meta.upperFloorZones) {
+		for (let x = uz.minX + 0.35; x <= uz.maxX - 0.35; x += GRID_STEP) {
+			for (let z = uz.minZ + 0.35; z <= uz.maxZ - 0.35; z += GRID_STEP) {
+				pushNode(x, uz.y, z, "upper");
 			}
 		}
 	}
 
-	// Basement grid
-	for (let x = -4.2; x <= 4.2; x += GRID_STEP) {
-		for (let z = -7.2; z <= -1.8; z += GRID_STEP) {
-			if (Math.abs(x) <= 1.4 && z > -6.0) continue;
-			pushNode(x, -3.0, z, "basement");
+	// Stair ramp nodes
+	for (const ramp of bundle.meta.stairRamps) {
+		const midX = (ramp.minX + ramp.maxX) * 0.5;
+		const steps = 6;
+		for (let i = 0; i <= steps; i++) {
+			const t = i / steps;
+			const z = ramp.startZ + (ramp.endZ - ramp.startZ) * t;
+			const y = ramp.startY + (ramp.endY - ramp.startY) * t;
+			pushNode(midX, y, z, "stair");
 		}
+	}
+
+	// Doorway & Grandma anchors + waypoints
+	pushNode(
+		bundle.meta.grandmaDoorSpawn.position.x,
+		bundle.meta.grandmaDoorSpawn.position.y,
+		bundle.meta.grandmaDoorSpawn.position.z,
+		"ground",
+	);
+	pushNode(
+		bundle.meta.grandmaDoorSpawn.doorEntryPoint.x,
+		bundle.meta.grandmaDoorSpawn.doorEntryPoint.y,
+		bundle.meta.grandmaDoorSpawn.doorEntryPoint.z,
+		"ground",
+	);
+	pushNode(
+		bundle.meta.grandmaDoorSpawn.doorEntryPoint.x,
+		bundle.meta.grandmaDoorSpawn.doorEntryPoint.y,
+		7.0,
+		"ground",
+	);
+
+	if (bundle.meta.id === "house0") {
+		const house0Anchors: Array<[number, number, number, NavNode["floorTag"]]> = [
+			[0, 0, 3.0, "ground"],
+			[3.25, 0, 2.2, "ground"],
+			[-4.5, 0, 0.0, "ground"],
+			[-2.9, 0, -3.0, "ground"],
+			[0, 0, -3.0, "ground"],
+			[3.25, 3.0, -2.7, "upper"],
+			[1.5, 3.0, -2.7, "upper"],
+		];
+		for (const [ax, ay, az, tag] of house0Anchors) {
+			pushNode(ax, ay, az, tag);
+		}
+	}
+
+	for (const wp of bundle.meta.grandmaWaypoints) {
+		const tag: NavNode["floorTag"] =
+			wp.position.y >= 2.0 ? "upper" : wp.position.y <= -1.0 ? "basement" : "ground";
+		pushNode(wp.position.x, wp.position.y, wp.position.z, tag);
 	}
 
 	const adj: number[][] = Array.from({ length: nodes.length }, () => []);
@@ -147,11 +191,21 @@ function buildNavGraph(): { nodes: NavNode[]; adj: number[][] } {
 	return { nodes, adj };
 }
 
+let cachedSig = "";
 let cachedGraph: { nodes: NavNode[]; adj: number[][] } | null = null;
 
+function computeBundleNavSig(bundle: HouseLoaderTypes.LoadedHouseBundle): string {
+	const exp = bundle.meta.navMesh;
+	const expSig = exp ? `${exp.nodes.length}:${exp.edges.length}:${exp.nodes[0]?.x ?? 0}` : "proc";
+	return `${bundle.meta.id}:${bundle.geometry.colliders.length}:${expSig}`;
+}
+
 function getGraph() {
-	if (!cachedGraph) {
-		cachedGraph = buildNavGraph();
+	const bundle = HouseLayout.getHouseBundle();
+	const sig = computeBundleNavSig(bundle);
+	if (!cachedGraph || cachedSig !== sig) {
+		cachedSig = sig;
+		cachedGraph = buildNavGraphFromBundle(bundle);
 	}
 	return cachedGraph;
 }
@@ -171,6 +225,46 @@ function findNearestNode(pos: ElectricalCatalogTypes.Vec3, nodes: NavNode[]): nu
 }
 
 export const GrandmaPathfinder = {
+	invalidateCache(): void {
+		cachedGraph = null;
+		cachedSig = "";
+	},
+
+	generateNavMeshFromBundle(bundle: HouseLoaderTypes.LoadedHouseBundle): HouseLoaderTypes.HouseNavMeshDef {
+		const prevBundle = HouseLayout.getHouseBundle();
+		const swapped = prevBundle !== bundle;
+		if (swapped) {
+			HouseLayout.setActiveHouse(bundle.meta.id, bundle);
+		}
+		const { nodes, adj } = buildProceduralGraphForBundle(bundle);
+		if (swapped) {
+			HouseLayout.setActiveHouse(prevBundle.meta.id, prevBundle);
+		}
+		const navNodes: HouseLoaderTypes.HouseNavNodeDef[] = nodes.map((n) => ({
+			id: `nm_${n.id}`,
+			x: n.x,
+			y: n.y,
+			z: n.z,
+			floorTag: n.floorTag,
+		}));
+		const navEdges: HouseLoaderTypes.HouseNavEdgeDef[] = [];
+		const seen = new Set<string>();
+		for (let i = 0; i < adj.length; i++) {
+			for (const j of adj[i]) {
+				const a = Math.min(i, j);
+				const b = Math.max(i, j);
+				const key = `${a}_${b}`;
+				if (seen.has(key)) continue;
+				seen.add(key);
+				navEdges.push({ a: `nm_${a}`, b: `nm_${b}` });
+			}
+		}
+		return {
+			nodes: navNodes,
+			edges: navEdges,
+		};
+	},
+
 	findPath(
 		start: ElectricalCatalogTypes.Vec3,
 		goal: ElectricalCatalogTypes.Vec3,
@@ -243,7 +337,6 @@ export const GrandmaPathfinder = {
 			}
 		}
 
-		// Direct fallback if disconnected (should not occur on valid house0 graph)
 		return [goal];
 	},
 

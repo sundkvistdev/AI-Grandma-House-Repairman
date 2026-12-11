@@ -4,20 +4,82 @@ import { HouseLoaderTypes } from "./HouseLoaderTypes";
 
 export namespace HouseLayoutTypes {
 	export interface BoxCollider {
+		id?: string;
+		label?: string;
 		minX: number;
 		maxX: number;
 		minY: number;
 		maxY: number;
 		minZ: number;
 		maxZ: number;
+		rotY?: number;
+		enabled?: boolean;
 		isFrontDoorCollider?: boolean;
+		sourceElementId?: string;
 	}
 
 	export type RecommendedMountSlot = HouseLoaderTypes.RecommendedMountSlotDef;
 	export type GrandmaWaypoint = HouseLoaderTypes.GrandmaWaypointDef;
 }
 
-const ACTIVE_HOUSE = HouseLoader.loadHouse("house0");
+let ACTIVE_HOUSE = HouseLoader.loadHouse();
+
+function resolveColliderPush2D(
+	px: number,
+	pz: number,
+	r: number,
+	box: HouseLayoutTypes.BoxCollider,
+): { hit: boolean; outX: number; outZ: number } {
+	const cx = (box.minX + box.maxX) * 0.5;
+	const cz = (box.minZ + box.maxZ) * 0.5;
+	const hx = Math.max(0.01, (box.maxX - box.minX) * 0.5);
+	const hz = Math.max(0.01, (box.maxZ - box.minZ) * 0.5);
+	const rot = box.rotY ?? 0;
+
+	if (Math.abs(rot) < 1e-4) {
+		if (px + r <= box.minX || px - r >= box.maxX || pz + r <= box.minZ || pz - r >= box.maxZ) {
+			return { hit: false, outX: px, outZ: pz };
+		}
+		const penLeft = px + r - box.minX;
+		const penRight = box.maxX - (px - r);
+		const penTop = pz + r - box.minZ;
+		const penBottom = box.maxZ - (pz - r);
+		const minPen = Math.min(penLeft, penRight, penTop, penBottom);
+		if (minPen === penLeft) return { hit: true, outX: box.minX - r, outZ: pz };
+		if (minPen === penRight) return { hit: true, outX: box.maxX + r, outZ: pz };
+		if (minPen === penTop) return { hit: true, outX: px, outZ: box.minZ - r };
+		return { hit: true, outX: px, outZ: box.maxZ + r };
+	}
+
+	const cosR = Math.cos(-rot);
+	const sinR = Math.sin(-rot);
+	const dx = px - cx;
+	const dz = pz - cz;
+	const lx = dx * cosR - dz * sinR;
+	const lz = dx * sinR + dz * cosR;
+
+	if (Math.abs(lx) >= hx + r || Math.abs(lz) >= hz + r) {
+		return { hit: false, outX: px, outZ: pz };
+	}
+
+	const penX = hx + r - Math.abs(lx);
+	const penZ = hz + r - Math.abs(lz);
+	let adjLx = lx;
+	let adjLz = lz;
+	if (penX < penZ) {
+		adjLx = lx >= 0 ? hx + r : -(hx + r);
+	} else {
+		adjLz = lz >= 0 ? hz + r : -(hz + r);
+	}
+
+	const invCos = Math.cos(rot);
+	const invSin = Math.sin(rot);
+	return {
+		hit: true,
+		outX: cx + (adjLx * invCos - adjLz * invSin),
+		outZ: cz + (adjLx * invSin + adjLz * invCos),
+	};
+}
 
 export const HouseLayout = {
 	ACTIVE_HOUSE,
@@ -26,6 +88,24 @@ export const HouseLayout = {
 	PLAYER_RADIUS: ACTIVE_HOUSE.meta.playerRadius,
 
 	getHouseBundle(): HouseLoaderTypes.LoadedHouseBundle {
+		return ACTIVE_HOUSE;
+	},
+
+	getActiveHouseId(): string {
+		return ACTIVE_HOUSE.meta.id;
+	},
+
+	setActiveHouse(
+		houseId?: string,
+		overrideBundle?: HouseLoaderTypes.LoadedHouseBundle,
+	): HouseLoaderTypes.LoadedHouseBundle {
+		ACTIVE_HOUSE = overrideBundle
+			? structuredClone(overrideBundle)
+			: HouseLoader.loadHouse(houseId);
+		HouseLayout.ACTIVE_HOUSE = ACTIVE_HOUSE;
+		HouseLayout.FLOOR_HEIGHT = ACTIVE_HOUSE.meta.floorHeight;
+		HouseLayout.PLAYER_EYE_HEIGHT = ACTIVE_HOUSE.meta.playerEyeHeight;
+		HouseLayout.PLAYER_RADIUS = ACTIVE_HOUSE.meta.playerRadius;
 		return ACTIVE_HOUSE;
 	},
 
@@ -88,19 +168,65 @@ export const HouseLayout = {
 	},
 
 	getWallColliders(includeFrontDoor = true): HouseLayoutTypes.BoxCollider[] {
-		if (includeFrontDoor) {
-			return ACTIVE_HOUSE.geometry.colliders;
+		return ACTIVE_HOUSE.geometry.colliders.filter(
+			(c) => c.enabled !== false && (includeFrontDoor || !c.isFrontDoorCollider),
+		);
+	},
+
+	buildPlacedFixtureColliders(
+		fixtures: ElectricalCatalogTypes.PlacedFixture[],
+	): HouseLayoutTypes.BoxCollider[] {
+		const out: HouseLayoutTypes.BoxCollider[] = [];
+		for (const f of fixtures) {
+			if (f.kind !== "appliance" || f.exploded) {
+				continue;
+			}
+			const halfX = Math.abs(f.normal.x) > 0.5 ? 0.16 : 0.36;
+			const halfZ = Math.abs(f.normal.z) > 0.5 ? 0.16 : 0.36;
+			out.push({
+				id: `dyn_${f.id}`,
+				minX: f.position.x - halfX + f.normal.x * 0.12,
+				maxX: f.position.x + halfX + f.normal.x * 0.12,
+				minY: f.position.y - 0.55,
+				maxY: f.position.y + 0.55,
+				minZ: f.position.z - halfZ + f.normal.z * 0.12,
+				maxZ: f.position.z + halfZ + f.normal.z * 0.12,
+				enabled: true,
+			});
 		}
-		return ACTIVE_HOUSE.geometry.colliders.filter((c) => !c.isFrontDoorCollider);
+		return out;
+	},
+
+	isPointBlockedByColliders(
+		x: number,
+		y: number,
+		z: number,
+		radius: number,
+		includeFrontDoor = true,
+		extraColliders: HouseLayoutTypes.BoxCollider[] = [],
+	): boolean {
+		const colliders = [...HouseLayout.getWallColliders(includeFrontDoor), ...extraColliders];
+		for (const box of colliders) {
+			if (box.enabled === false) continue;
+			if (y + 1.5 <= box.minY || y + 0.25 >= box.maxY) {
+				continue;
+			}
+			const res = resolveColliderPush2D(x, z, radius, box);
+			if (res.hit) {
+				return true;
+			}
+		}
+		return false;
 	},
 
 	resolvePlayerMovement(
 		currentPos: ElectricalCatalogTypes.Vec3,
 		desiredPos: ElectricalCatalogTypes.Vec3,
 		frontDoorOpen = false,
+		extraColliders: HouseLayoutTypes.BoxCollider[] = [],
 	): ElectricalCatalogTypes.Vec3 {
 		const r = HouseLayout.PLAYER_RADIUS;
-		const colliders = HouseLayout.getWallColliders(!frontDoorOpen);
+		const colliders = [...HouseLayout.getWallColliders(!frontDoorOpen), ...extraColliders];
 		const dxTotal = desiredPos.x - currentPos.x;
 		const dzTotal = desiredPos.z - currentPos.z;
 		const dist = Math.hypot(dxTotal, dzTotal);
@@ -111,45 +237,19 @@ export const HouseLayout = {
 		let posY = currentPos.y;
 
 		for (let step = 0; step < steps; step++) {
-			const stepX = posX + dxTotal / steps;
-			const stepZ = posZ + dzTotal / steps;
-			const nextY = HouseLayout.getFloorElevationAt(stepX, stepZ, posY);
+			let nextX = posX + dxTotal / steps;
+			let nextZ = posZ + dzTotal / steps;
+			const nextY = HouseLayout.getFloorElevationAt(nextX, nextZ, posY);
 
-			let nextX = stepX;
 			for (const box of colliders) {
+				if (box.enabled === false) continue;
 				if (nextY + 1.6 <= box.minY || nextY + 0.3 >= box.maxY) {
 					continue;
 				}
-				if (
-					nextX + r > box.minX &&
-					nextX - r < box.maxX &&
-					posZ + r > box.minZ &&
-					posZ - r < box.maxZ
-				) {
-					if (posX < box.minX) {
-						nextX = box.minX - r;
-					} else if (posX > box.maxX) {
-						nextX = box.maxX + r;
-					}
-				}
-			}
-
-			let nextZ = stepZ;
-			for (const box of colliders) {
-				if (nextY + 1.6 <= box.minY || nextY + 0.3 >= box.maxY) {
-					continue;
-				}
-				if (
-					nextX + r > box.minX &&
-					nextX - r < box.maxX &&
-					nextZ + r > box.minZ &&
-					nextZ - r < box.maxZ
-				) {
-					if (posZ < box.minZ) {
-						nextZ = box.minZ - r;
-					} else if (posZ > box.maxZ) {
-						nextZ = box.maxZ + r;
-					}
+				const pushed = resolveColliderPush2D(nextX, nextZ, r, box);
+				if (pushed.hit) {
+					nextX = pushed.outX;
+					nextZ = pushed.outZ;
 				}
 			}
 
@@ -163,6 +263,53 @@ export const HouseLayout = {
 			y: posY,
 			z: posZ,
 		};
+	},
+
+	rebuildCollidersFromGeometry(
+		geo: HouseLoaderTypes.HouseGeometryDefinition,
+	): HouseLoaderTypes.HouseColliderDef[] {
+		const out: HouseLoaderTypes.HouseColliderDef[] = [];
+		const pushBox = (
+			box: HouseLoaderTypes.HouseBoxElement,
+			idPrefix: string,
+			idx: number,
+		) => {
+			out.push({
+				id: box.id ?? `${idPrefix}_${idx}`,
+				label: box.label ?? `${idPrefix} #${idx + 1}`,
+				minX: Number((box.pos[0] - box.size[0] * 0.5).toFixed(3)),
+				maxX: Number((box.pos[0] + box.size[0] * 0.5).toFixed(3)),
+				minY: Number((box.pos[1] - box.size[1] * 0.5).toFixed(3)),
+				maxY: Number((box.pos[1] + box.size[1] * 0.5).toFixed(3)),
+				minZ: Number((box.pos[2] - box.size[2] * 0.5).toFixed(3)),
+				maxZ: Number((box.pos[2] + box.size[2] * 0.5).toFixed(3)),
+				rotY: box.rotY ?? box.rot?.[1] ?? 0,
+				enabled: true,
+			});
+		};
+
+		geo.walls.forEach((w, idx) => pushBox(w, "col_wall", idx));
+		geo.upperRailing.forEach((r, idx) => pushBox(r, "col_rail", idx));
+		geo.furnishings.forEach((f, idx) => {
+			if (f.kind === "rug") return;
+			pushBox(f, "col_furn", idx);
+		});
+
+		const fd = geo.frontDoor;
+		out.push({
+			id: "col_front_door",
+			label: "Front Door Leaf",
+			minX: Number((fd.hingePos[0]).toFixed(3)),
+			maxX: Number((fd.hingePos[0] + fd.width).toFixed(3)),
+			minY: Number((fd.hingePos[1] - fd.height * 0.5).toFixed(3)),
+			maxY: Number((fd.hingePos[1] + fd.height * 0.5).toFixed(3)),
+			minZ: Number((fd.hingePos[2] - fd.thickness).toFixed(3)),
+			maxZ: Number((fd.hingePos[2] + fd.thickness).toFixed(3)),
+			isFrontDoorCollider: true,
+			enabled: true,
+		});
+
+		return out;
 	},
 
 	getRecommendedMountSlots(): HouseLayoutTypes.RecommendedMountSlot[] {

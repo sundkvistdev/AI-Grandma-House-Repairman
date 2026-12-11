@@ -46,5 +46,27 @@
 			"rot": [1.5708, 0, 0],
 			"material": "ironRustic"
 		}
+	],
+	"subparts": [
+		{
+			"id": "main_emitter",
+			"type": "subpart",
+			"template": "light_source",
+			"pos": [0, 0, 0.55],
+			"signalBindingIn": "voltage",
+			"templateArgs": {
+				"lightType": "point",
+				"useInstalledBulb": true,
+				"ratedVoltage": 230,
+				"dimThresholdV": 110,
+				"intensity": 14.5,
+				"distance": 14,
+				"decay": 2,
+				"castShadow": true,
+				"flareEnabled": true,
+				"flareSize": 0.46
+			}
+		}
 	]
 }
+

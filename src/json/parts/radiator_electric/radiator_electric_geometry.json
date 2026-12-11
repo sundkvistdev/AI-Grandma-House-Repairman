@@ -1,0 +1,119 @@
+{
+	"hitboxSize": [0.95, 0.62, 0.36],
+	"terminalPostMode": "linear",
+	"elements": [
+		{
+			"role": "base",
+			"shape": "box",
+			"size": [0.76, 0.44, 0.03],
+			"pos": [0, 0, 0.018],
+			"material": "ironRustic"
+		},
+		{
+			"role": "base",
+			"shape": "box",
+			"size": [0.84, 0.5, 0.095],
+			"pos": [0, 0, 0.075],
+			"material": "#d8d6cf",
+			"roughness": 0.42
+		},
+		{
+			"role": "base",
+			"shape": "box",
+			"size": [0.72, 0.04, 0.098],
+			"pos": [0, 0.21, 0.08],
+			"material": "#2f343d"
+		},
+		{
+			"role": "base",
+			"shape": "box",
+			"size": [0.06, 0.36, 0.11],
+			"pos": [-0.31, 0, 0.08],
+			"material": "#e5e3dc"
+		},
+		{
+			"role": "base",
+			"shape": "box",
+			"size": [0.06, 0.36, 0.11],
+			"pos": [-0.18, 0, 0.08],
+			"material": "#e5e3dc"
+		},
+		{
+			"role": "base",
+			"shape": "box",
+			"size": [0.06, 0.36, 0.11],
+			"pos": [-0.05, 0, 0.08],
+			"material": "#e5e3dc"
+		},
+		{
+			"role": "base",
+			"shape": "box",
+			"size": [0.06, 0.36, 0.11],
+			"pos": [0.08, 0, 0.08],
+			"material": "#e5e3dc"
+		},
+		{
+			"role": "base",
+			"shape": "box",
+			"size": [0.06, 0.36, 0.11],
+			"pos": [0.21, 0, 0.08],
+			"material": "#e5e3dc"
+		},
+		{
+			"role": "cover",
+			"shape": "box",
+			"size": [0.14, 0.26, 0.025],
+			"pos": [0.35, 0, 0.132],
+			"material": "#252932"
+		}
+	],
+	"subparts": [
+		{
+			"id": "power_rocker",
+			"type": "subpart",
+			"template": "rocker_switch",
+			"pos": [0.35, 0.05, 0.148],
+			"signalBindingOut": "is_on",
+			"templateArgs": {
+				"color": "#d94126",
+				"bezelColor": "#1b1f26",
+				"size": [0.048, 0.068, 0.024],
+				"rockerIndex": 0
+			}
+		},
+		{
+			"id": "element_glow_bar",
+			"type": "subpart",
+			"template": "indicator_bulb",
+			"pos": [-0.03, 0.195, 0.128],
+			"scale": [3.8, 0.9, 0.8],
+			"signalBindingIn": "heating_active",
+			"templateArgs": {
+				"offColor": "#4a2218",
+				"onColor": "#ff5d1a",
+				"radius": 0.015,
+				"emissiveIntensity": 2.2
+			}
+		},
+		{
+			"id": "heater_warm_glow",
+			"type": "subpart",
+			"template": "light_source",
+			"pos": [0, 0.16, 0.22],
+			"signalBindingIn": "heating_active",
+			"templateArgs": {
+				"lightType": "point",
+				"color": "#ff6a2b",
+				"intensity": 2.4,
+				"distance": 4.2,
+				"decay": 2,
+				"watts": 0,
+				"castShadow": false,
+				"flareEnabled": true,
+				"flareSize": 0.24
+			}
+		}
+	]
+}
+
+

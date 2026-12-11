@@ -8,6 +8,8 @@ export interface SupplyShopModalProps {
 	onBuySwitch: (id: ElectricalCatalogTypes.SwitchTypeId) => void;
 	onBuyLampBase: (id: ElectricalCatalogTypes.LampBaseTypeId) => void;
 	onBuyBulb: (id: ElectricalCatalogTypes.BulbTypeId) => void;
+	onBuyOutlet: (id: ElectricalCatalogTypes.OutletTypeId) => void;
+	onBuyAppliance: (id: ElectricalCatalogTypes.ApplianceTypeId) => void;
 	onBuyCable: (spec: ElectricalCatalogTypes.CableSpec, meters: number) => void;
 	onClose: () => void;
 }
@@ -17,10 +19,12 @@ export const SupplyShopModal: React.FC<SupplyShopModalProps> = ({
 	onBuySwitch,
 	onBuyLampBase,
 	onBuyBulb,
+	onBuyOutlet,
+	onBuyAppliance,
 	onBuyCable,
 	onClose,
 }) => {
-	const [tab, setTab] = useState<"switches" | "lamps" | "bulbs" | "cables">("switches");
+	const [tab, setTab] = useState<"switches" | "lamps" | "bulbs" | "outlets" | "appliances" | "cables">("switches");
 	const [customCores, setCustomCores] = useState<2 | 3 | 4 | 5>(3);
 	const [customArea, setCustomArea] = useState<number>(1.5);
 	const [customInsul, setCustomInsul] = useState<number>(0.8);
@@ -63,8 +67,8 @@ export const SupplyShopModal: React.FC<SupplyShopModalProps> = ({
 					</button>
 				</div>
 
-				<div className="flex items-center gap-2 border-b border-stone-800 px-6 py-2.5">
-					{(["switches", "lamps", "bulbs", "cables"] as const).map((t) => (
+				<div className="flex flex-wrap items-center gap-2 border-b border-stone-800 px-6 py-2.5">
+					{(["switches", "lamps", "bulbs", "outlets", "appliances", "cables"] as const).map((t) => (
 						<button
 							key={t}
 							type="button"
@@ -75,7 +79,7 @@ export const SupplyShopModal: React.FC<SupplyShopModalProps> = ({
 									: "bg-stone-800/80 text-stone-300 hover:bg-stone-700"
 							}`}
 						>
-							{t === "lamps" ? "Lamp Bases" : t}
+							{t === "lamps" ? "Lamp Bases" : t === "appliances" ? "Heaters & Boilers" : t}
 						</button>
 					))}
 				</div>
@@ -169,6 +173,68 @@ export const SupplyShopModal: React.FC<SupplyShopModalProps> = ({
 									>
 										<ShoppingCart className="h-3.5 w-3.5" />
 										<span>Buy Bulb</span>
+									</button>
+								</div>
+							))}
+						</div>
+					)}
+
+					{tab === "outlets" && (
+						<div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+							{Object.values(ElectricalCatalog.OUTLETS).map((outlet) => (
+								<div
+									key={outlet.id}
+									className="flex flex-col justify-between rounded-lg border border-stone-700 bg-[#12161c] p-4"
+								>
+									<div>
+										<div className="flex items-baseline justify-between gap-2">
+											<h3 className="text-sm font-bold text-stone-100">{outlet.name}</h3>
+											<span className="font-mono text-sm font-semibold text-amber-300">${outlet.price}</span>
+										</div>
+										<p className="mt-1 text-xs text-stone-400">{outlet.description}</p>
+										<p className="mt-2 font-mono text-[11px] text-stone-500">
+											Terminals: {outlet.terminals.map((t) => t.id).join(" / ")} · 16A 230V Rated
+										</p>
+									</div>
+									<button
+										type="button"
+										disabled={cash < outlet.price}
+										onClick={() => onBuyOutlet(outlet.id)}
+										className="mt-4 inline-flex items-center justify-center gap-1.5 rounded-md bg-amber-500 px-3 py-2 text-xs font-semibold text-stone-950 hover:bg-amber-400 disabled:cursor-not-allowed disabled:bg-stone-700 disabled:text-stone-400"
+									>
+										<ShoppingCart className="h-3.5 w-3.5" />
+										<span>Buy Outlet</span>
+									</button>
+								</div>
+							))}
+						</div>
+					)}
+
+					{tab === "appliances" && (
+						<div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+							{Object.values(ElectricalCatalog.APPLIANCES).map((app) => (
+								<div
+									key={app.id}
+									className="flex flex-col justify-between rounded-lg border border-stone-700 bg-[#12161c] p-4"
+								>
+									<div>
+										<div className="flex items-baseline justify-between gap-2">
+											<h3 className="text-sm font-bold text-stone-100">{app.name}</h3>
+											<span className="font-mono text-sm font-semibold text-amber-300">${app.price}</span>
+										</div>
+										<p className="mt-0.5 font-mono text-[11px] text-amber-200/80">
+											Load: {app.watts} W · {(app.watts / 230).toFixed(1)} A @ 230V · PE Earth Required
+										</p>
+										<p className="mt-1.5 text-xs text-stone-400">{app.description}</p>
+									</div>
+									<button
+										type="button"
+										disabled={cash < app.price}
+										onClick={() => onBuyAppliance(app.id)}
+										className="mt-4 inline-flex items-center justify-center gap-1.5 rounded-md bg-amber-500 px-3 py-2 text-xs font-semibold text-stone-950 hover:bg-amber-400 disabled:cursor-not-allowed disabled:bg-stone-700 disabled:text-stone-400"
+									>
+										<ShoppingCart className="h-3.5 w-3.5" />
+										<span>Buy Appliance</span>
 									</button>
 								</div>
 							))}

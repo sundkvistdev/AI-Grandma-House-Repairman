@@ -1,0 +1,101 @@
+{
+	"hitboxSize": [0.75, 1.15, 0.58],
+	"terminalPostMode": "linear",
+	"elements": [
+		{
+			"role": "base",
+			"shape": "box",
+			"size": [0.46, 0.62, 0.04],
+			"pos": [0, 0.05, 0.02],
+			"material": "ironRustic"
+		},
+		{
+			"role": "base",
+			"shape": "cylinder",
+			"radiusTop": 0.24,
+			"radiusBottom": 0.24,
+			"height": 0.84,
+			"segments": 22,
+			"pos": [0, 0.05, 0.28],
+			"material": "#e4e2da",
+			"roughness": 0.35
+		},
+		{
+			"role": "base",
+			"shape": "cylinder",
+			"radiusTop": 0.245,
+			"radiusBottom": 0.245,
+			"height": 0.07,
+			"segments": 22,
+			"pos": [0, 0.45, 0.28],
+			"material": "#2f3540"
+		},
+		{
+			"role": "base",
+			"shape": "cylinder",
+			"radiusTop": 0.245,
+			"radiusBottom": 0.245,
+			"height": 0.08,
+			"segments": 22,
+			"pos": [0, -0.35, 0.28],
+			"material": "#2f3540"
+		},
+		{
+			"role": "base",
+			"shape": "cylinder",
+			"radiusTop": 0.02,
+			"radiusBottom": 0.02,
+			"height": 0.34,
+			"segments": 10,
+			"pos": [-0.1, -0.52, 0.24],
+			"material": "copperBare"
+		},
+		{
+			"role": "base",
+			"shape": "cylinder",
+			"radiusTop": 0.02,
+			"radiusBottom": 0.02,
+			"height": 0.34,
+			"segments": 10,
+			"pos": [0.1, -0.52, 0.24],
+			"material": "copperBare"
+		},
+		{
+			"role": "cover",
+			"shape": "box",
+			"size": [0.22, 0.16, 0.045],
+			"pos": [0, -0.18, 0.515],
+			"material": "#20242c"
+		}
+	],
+	"subparts": [
+		{
+			"id": "boiler_rocker",
+			"type": "subpart",
+			"template": "rocker_switch",
+			"pos": [-0.045, -0.18, 0.545],
+			"signalBindingOut": "is_on",
+			"templateArgs": {
+				"color": "#d94126",
+				"bezelColor": "#151920",
+				"size": [0.058, 0.075, 0.03],
+				"rockerIndex": 0
+			}
+		},
+		{
+			"id": "heating_pilot_lamp",
+			"type": "subpart",
+			"template": "indicator_bulb",
+			"pos": [0.055, -0.18, 0.544],
+			"signalBindingIn": "heating_active",
+			"templateArgs": {
+				"offColor": "#4a2218",
+				"onColor": "#ff5924",
+				"radius": 0.022,
+				"emissiveIntensity": 2.4
+			}
+		}
+	]
+}
+
+

@@ -1,0 +1,18 @@
+{
+	"id": "outlet_single",
+	"kind": "outlet",
+	"name": "Grounded Wall Outlet (230V)",
+	"codeName": "Schuko 16A",
+	"description": "Single recessed 230V AC Schuko receptacle with brass protective earth clips. Wire L, N, and PE earth properly.",
+	"price": 18,
+	"lidName": "Single Outlet Faceplate",
+	"ratedAmps": 16,
+	"isConductiveChassis": false,
+	"terminals": [
+		{ "id": "L", "label": "L (Live)", "roleHint": "live", "uiX": 95, "uiY": 110 },
+		{ "id": "N", "label": "N (Neutral)", "roleHint": "neutral", "uiX": 265, "uiY": 110 },
+		{ "id": "PE", "label": "PE (Earth)", "roleHint": "earth", "uiX": 180, "uiY": 182 }
+	],
+	"geometryFile": "outlet_single_geometry.json"
+}
+

@@ -3,6 +3,7 @@ import { ElectricalCatalogTypes } from "./ElectricalCatalogTypes";
 export namespace HouseLoaderTypes {
 	export interface RoomBoundsDef {
 		id: ElectricalCatalogTypes.RoomId;
+		label?: string;
 		minX: number;
 		maxX: number;
 		minY: number;
@@ -38,7 +39,7 @@ export namespace HouseLoaderTypes {
 	export interface RecommendedMountSlotDef {
 		id: string;
 		room: ElectricalCatalogTypes.RoomId;
-		kind: "switch" | "lamp";
+		kind: "switch" | "lamp" | "outlet" | "appliance";
 		label: string;
 		hintSubType: string;
 		position: ElectricalCatalogTypes.Vec3;
@@ -52,6 +53,24 @@ export namespace HouseLoaderTypes {
 		lookTarget: ElectricalCatalogTypes.Vec3;
 		reachFixtureRoom?: ElectricalCatalogTypes.RoomId;
 		dialogue: string;
+	}
+
+	export interface HouseNavNodeDef {
+		id: string;
+		x: number;
+		y: number;
+		z: number;
+		floorTag: "ground" | "upper" | "basement" | "stair" | "custom";
+	}
+
+	export interface HouseNavEdgeDef {
+		a: string;
+		b: string;
+	}
+
+	export interface HouseNavMeshDef {
+		nodes: HouseNavNodeDef[];
+		edges: HouseNavEdgeDef[];
 	}
 
 	export interface HouseMetaDefinition {
@@ -84,12 +103,18 @@ export namespace HouseLoaderTypes {
 		basementFloorZones: FloorZoneDef[];
 		recommendedSlots: RecommendedMountSlotDef[];
 		grandmaWaypoints: GrandmaWaypointDef[];
+		navMesh?: HouseNavMeshDef;
 		geometryFile: string;
+		isCustom?: boolean;
 	}
 
 	export interface HouseBoxElement {
+		id?: string;
+		label?: string;
 		size: [number, number, number];
 		pos: [number, number, number];
+		rotY?: number;
+		rot?: [number, number, number];
 		material: string;
 		castShadow?: boolean;
 		mount?: boolean;
@@ -97,8 +122,11 @@ export namespace HouseLoaderTypes {
 	}
 
 	export interface HouseWindowDef {
+		id?: string;
 		pos: [number, number, number];
 		rotY: number;
+		width?: number;
+		height?: number;
 	}
 
 	export interface HouseStairVisualDef {
@@ -115,13 +143,18 @@ export namespace HouseLoaderTypes {
 	}
 
 	export interface HouseColliderDef {
+		id?: string;
+		label?: string;
 		minX: number;
 		maxX: number;
 		minY: number;
 		maxY: number;
 		minZ: number;
 		maxZ: number;
+		rotY?: number;
+		enabled?: boolean;
 		isFrontDoorCollider?: boolean;
+		sourceElementId?: string;
 	}
 
 	export interface HouseGeometryDefinition {

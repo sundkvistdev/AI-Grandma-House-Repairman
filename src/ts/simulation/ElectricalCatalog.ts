@@ -3,7 +3,7 @@ import { PartCatalogLoader } from "./PartCatalogLoader";
 import { PartCatalogLoaderTypes } from "./PartCatalogLoaderTypes";
 import { WireColorConventions } from "./WireColorConventions";
 
-const LOADED_PARTS = PartCatalogLoader.loadFromPartList();
+let LOADED_PARTS = PartCatalogLoader.loadFromPartList();
 
 export const ElectricalCatalog = {
 	PART_REGISTRY: LOADED_PARTS,
@@ -50,6 +50,16 @@ export const ElectricalCatalog = {
 		ElectricalCatalogTypes.LampBaseCatalogItem
 	>,
 
+	OUTLETS: LOADED_PARTS.outlets as Record<
+		ElectricalCatalogTypes.OutletTypeId,
+		ElectricalCatalogTypes.OutletCatalogItem
+	>,
+
+	APPLIANCES: LOADED_PARTS.appliances as Record<
+		ElectricalCatalogTypes.ApplianceTypeId,
+		ElectricalCatalogTypes.ApplianceCatalogItem
+	>,
+
 	BULBS: LOADED_PARTS.bulbs as Record<
 		ElectricalCatalogTypes.BulbTypeId,
 		ElectricalCatalogTypes.BulbCatalogItem
@@ -61,6 +71,34 @@ export const ElectricalCatalog = {
 		{ id: "PE_MAIN", label: "PE (Earth)", roleHint: "earth", uiX: 265, uiY: 115 },
 	]) as ElectricalCatalogTypes.TerminalDef[],
 
+	reloadRegistry(): void {
+		LOADED_PARTS = PartCatalogLoader.loadFromPartList();
+		ElectricalCatalog.PART_REGISTRY = LOADED_PARTS;
+		ElectricalCatalog.SWITCHES = LOADED_PARTS.switches as Record<
+			ElectricalCatalogTypes.SwitchTypeId,
+			ElectricalCatalogTypes.SwitchCatalogItem
+		>;
+		ElectricalCatalog.LAMP_BASES = LOADED_PARTS.lampBases as Record<
+			ElectricalCatalogTypes.LampBaseTypeId,
+			ElectricalCatalogTypes.LampBaseCatalogItem
+		>;
+		ElectricalCatalog.OUTLETS = LOADED_PARTS.outlets as Record<
+			ElectricalCatalogTypes.OutletTypeId,
+			ElectricalCatalogTypes.OutletCatalogItem
+		>;
+		ElectricalCatalog.APPLIANCES = LOADED_PARTS.appliances as Record<
+			ElectricalCatalogTypes.ApplianceTypeId,
+			ElectricalCatalogTypes.ApplianceCatalogItem
+		>;
+		ElectricalCatalog.BULBS = LOADED_PARTS.bulbs as Record<
+			ElectricalCatalogTypes.BulbTypeId,
+			ElectricalCatalogTypes.BulbCatalogItem
+		>;
+		if (LOADED_PARTS.breakerMeta?.terminals) {
+			ElectricalCatalog.BREAKER_TERMINALS = LOADED_PARTS.breakerMeta.terminals;
+		}
+	},
+
 	getGeometryForFixture(
 		fixture: ElectricalCatalogTypes.PlacedFixture,
 	): PartCatalogLoaderTypes.FixtureGeometryDefinition | null {
@@ -69,6 +107,12 @@ export const ElectricalCatalog = {
 		}
 		if (fixture.kind === "switch") {
 			return LOADED_PARTS.switchGeometries[fixture.subType] ?? null;
+		}
+		if (fixture.kind === "outlet") {
+			return LOADED_PARTS.outletGeometries[fixture.subType] ?? null;
+		}
+		if (fixture.kind === "appliance") {
+			return LOADED_PARTS.applianceGeometries[fixture.subType] ?? null;
 		}
 		return LOADED_PARTS.lampBaseGeometries[fixture.subType] ?? null;
 	},
@@ -159,6 +203,12 @@ export const ElectricalCatalog = {
 		}
 		if (fixture.kind === "switch") {
 			return ElectricalCatalog.SWITCHES[fixture.subType as ElectricalCatalogTypes.SwitchTypeId]?.terminals ?? [];
+		}
+		if (fixture.kind === "outlet") {
+			return ElectricalCatalog.OUTLETS[fixture.subType as ElectricalCatalogTypes.OutletTypeId]?.terminals ?? [];
+		}
+		if (fixture.kind === "appliance") {
+			return ElectricalCatalog.APPLIANCES[fixture.subType as ElectricalCatalogTypes.ApplianceTypeId]?.terminals ?? [];
 		}
 		return ElectricalCatalog.LAMP_BASES[fixture.subType as ElectricalCatalogTypes.LampBaseTypeId]?.terminals ?? [];
 	},

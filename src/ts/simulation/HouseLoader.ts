@@ -1,43 +1,64 @@
 import { HouseLoaderTypes } from "./HouseLoaderTypes";
+import { JsonAssetDiscovery } from "./JsonAssetDiscovery";
+import { DeveloperContentStore } from "./DeveloperContentStore";
 
-import houselistJson from "../../json/houses/houselist.json";
-import house0Meta from "../../json/houses/house0.house.json";
-import house0Geometry from "../../json/houses/house0_geometry.json";
-
-const HOUSE_META_FILES: Record<string, HouseLoaderTypes.HouseMetaDefinition> = {
-	"house0.house.json": house0Meta as HouseLoaderTypes.HouseMetaDefinition,
-};
-
-const HOUSE_GEOMETRY_FILES: Record<string, HouseLoaderTypes.HouseGeometryDefinition> = {
-	"house0_geometry.json": house0Geometry as HouseLoaderTypes.HouseGeometryDefinition,
-};
+interface HouseListManifest {
+	houses: string[];
+	defaultHouse: string;
+}
 
 export const HouseLoader = {
-	listHouseIds(): string[] {
-		const ids: string[] = [];
-		for (const houseFile of houselistJson.houses) {
-			if (!houseFile.endsWith(".house.json")) continue;
-			const meta = HOUSE_META_FILES[houseFile];
-			if (meta) {
-				ids.push(meta.id);
-			}
-		}
-		return ids;
+	getDefaultHouseId(): string {
+		const manifest = JsonAssetDiscovery.readJson<HouseListManifest>("houses/houselist.json");
+		return manifest?.defaultHouse ?? "house0";
 	},
 
-	loadHouse(houseId: string = houselistJson.defaultHouse): HouseLoaderTypes.LoadedHouseBundle {
-		for (const houseFile of houselistJson.houses) {
+	listHouseIds(): string[] {
+		const manifest = JsonAssetDiscovery.readJson<HouseListManifest>("houses/houselist.json");
+		const ids = new Set<string>();
+		for (const houseFile of manifest?.houses ?? []) {
 			if (!houseFile.endsWith(".house.json")) continue;
-			const meta = HOUSE_META_FILES[houseFile];
-			if (!meta) continue;
-			if (meta.id === houseId) {
-				const geometry = HOUSE_GEOMETRY_FILES[meta.geometryFile];
-				if (!geometry) {
-					throw new Error(`Missing geometry file ${meta.geometryFile} for house ${houseId}`);
-				}
-				return { meta, geometry };
+			const meta = JsonAssetDiscovery.readJson<HouseLoaderTypes.HouseMetaDefinition>(
+				`houses/${houseFile}`,
+			);
+			if (meta) {
+				ids.add(meta.id);
 			}
 		}
-		throw new Error(`House "${houseId}" not listed in houselist.json`);
+		const custom = DeveloperContentStore.loadBundle();
+		for (const id of Object.keys(custom.houses)) {
+			ids.add(id);
+		}
+		return Array.from(ids);
+	},
+
+	loadHouse(houseId?: string): HouseLoaderTypes.LoadedHouseBundle {
+		const targetId = houseId ?? HouseLoader.getDefaultHouseId();
+		const custom = DeveloperContentStore.loadBundle();
+		if (custom.houses[targetId]) {
+			return structuredClone(custom.houses[targetId]);
+		}
+
+		const manifest = JsonAssetDiscovery.readJson<HouseListManifest>("houses/houselist.json");
+		for (const houseFile of manifest?.houses ?? []) {
+			if (!houseFile.endsWith(".house.json")) continue;
+			const meta = JsonAssetDiscovery.readJson<HouseLoaderTypes.HouseMetaDefinition>(
+				`houses/${houseFile}`,
+			);
+			if (!meta) continue;
+			if (meta.id === targetId) {
+				const geometry = JsonAssetDiscovery.readJson<HouseLoaderTypes.HouseGeometryDefinition>(
+					`houses/${meta.geometryFile}`,
+				);
+				if (!geometry) {
+					throw new Error(`Missing geometry file ${meta.geometryFile} for house ${targetId}`);
+				}
+				return {
+					meta: structuredClone(meta),
+					geometry: structuredClone(geometry),
+				};
+			}
+		}
+		throw new Error(`House "${targetId}" not listed in houselist.json or custom houses`);
 	},
 };

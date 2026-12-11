@@ -22,10 +22,14 @@ import {
 	Circle,
 	AlertTriangle,
 	FastForward,
+	Save,
+	Terminal,
+	SlidersHorizontal,
 } from "lucide-react";
 
 export interface GameHudProps {
 	gameState: "playing" | "paused" | "gameover";
+	missionTitle: string;
 	room: ElectricalCatalogTypes.RoomId;
 	cash: number;
 	tool: ElectricalCatalogTypes.ToolMode;
@@ -38,6 +42,7 @@ export interface GameHudProps {
 	crosshair: CrosshairTargetInfo;
 	headlampOn: boolean;
 	muted: boolean;
+	godMode: boolean;
 	showMissionLog: boolean;
 	cutsceneActive: boolean;
 	grandmaDialogue: string;
@@ -53,7 +58,10 @@ export interface GameHudProps {
 	onSelectTool: (tool: ElectricalCatalogTypes.ToolMode) => void;
 	onSelectInventory: (uid: string) => void;
 	onOpenShop: () => void;
+	onOpenSaveLoad: () => void;
+	onOpenCheats: () => void;
 	onOpenSettings: () => void;
+	onOpenDevEditor: () => void;
 	onToggleMissionLog: () => void;
 	onToggleHeadlamp: () => void;
 	onToggleTimeOfDay: () => void;
@@ -81,6 +89,7 @@ const TOOL_BUTTONS: Array<{
 
 export const GameHud: React.FC<GameHudProps> = ({
 	gameState,
+	missionTitle,
 	room,
 	cash,
 	tool,
@@ -93,6 +102,7 @@ export const GameHud: React.FC<GameHudProps> = ({
 	crosshair,
 	headlampOn,
 	muted,
+	godMode,
 	showMissionLog,
 	cutsceneActive,
 	grandmaDialogue,
@@ -101,7 +111,10 @@ export const GameHud: React.FC<GameHudProps> = ({
 	onSelectTool,
 	onSelectInventory,
 	onOpenShop,
+	onOpenSaveLoad,
+	onOpenCheats,
 	onOpenSettings,
+	onOpenDevEditor,
 	onToggleMissionLog,
 	onToggleHeadlamp,
 	onToggleTimeOfDay,
@@ -132,6 +145,12 @@ export const GameHud: React.FC<GameHudProps> = ({
 						<span className={simResult.breakerTripped ? "font-semibold text-rose-400" : "font-semibold text-emerald-400"}>
 							{simResult.breakerTripped ? "MCB OFF" : "230V ON"}
 						</span>
+						{godMode && (
+							<>
+								<span aria-hidden="true">·</span>
+								<span className="font-mono font-bold text-emerald-300">GODMODE</span>
+							</>
+						)}
 					</div>
 					{nextTask && (
 						<div className="mt-0.5 text-[11px] text-stone-400">
@@ -141,7 +160,7 @@ export const GameHud: React.FC<GameHudProps> = ({
 				</div>
 
 				{/* Top-right compact utility icons & mission/shop toggles */}
-				<div className="pointer-events-auto flex items-center gap-2">
+				<div className="pointer-events-auto flex items-center gap-1.5">
 					<button
 						type="button"
 						onClick={onTriggerGrandmaWalk}
@@ -157,6 +176,36 @@ export const GameHud: React.FC<GameHudProps> = ({
 					>
 						<ShoppingBag className="h-3.5 w-3.5 text-amber-400" />
 						<span>Shop [B]</span>
+					</button>
+					<button
+						type="button"
+						data-testid="hud-saves-btn"
+						onClick={onOpenSaveLoad}
+						className="inline-flex items-center gap-1.5 rounded-lg border border-stone-700 bg-[#12161d]/92 px-2.5 py-2 text-xs font-semibold text-stone-100 hover:bg-stone-800 whitespace-nowrap shrink-0"
+						title="Save / Load Slots"
+					>
+						<Save className="h-3.5 w-3.5 text-emerald-400" />
+						<span>Saves</span>
+					</button>
+					<button
+						type="button"
+						data-testid="hud-cheats-btn"
+						onClick={onOpenCheats}
+						className="inline-flex items-center gap-1.5 rounded-lg border border-stone-700 bg-[#12161d]/92 px-2.5 py-2 text-xs font-semibold text-stone-100 hover:bg-stone-800 whitespace-nowrap shrink-0"
+						title="Cheat Console [~]"
+					>
+						<Terminal className="h-3.5 w-3.5 text-amber-300" />
+						<span>Cheats</span>
+					</button>
+					<button
+						type="button"
+						data-testid="hud-dev-editor-btn"
+						onClick={onOpenDevEditor}
+						className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/50 bg-sky-950/85 px-2.5 py-2 text-xs font-semibold text-sky-200 hover:bg-sky-900/90 whitespace-nowrap shrink-0"
+						title="Developer Editor [F10]"
+					>
+						<SlidersHorizontal className="h-3.5 w-3.5 text-sky-300" />
+						<span>Dev [F10]</span>
 					</button>
 					<button
 						type="button"
@@ -250,7 +299,7 @@ export const GameHud: React.FC<GameHudProps> = ({
 			{showMissionLog && !cutsceneActive && gameState === "playing" && (
 				<div className="pointer-events-auto self-end mt-2 w-80 rounded-lg border border-stone-700 bg-[#12161d]/95 p-3.5 shadow-xl">
 					<h3 className="text-xs font-bold uppercase tracking-wider text-stone-400">
-						Mission 1 · 3 AM House Checklist
+						{missionTitle} · Checklist
 					</h3>
 					<div className="mt-2.5 space-y-2">
 						{tasks.map((task) => {
@@ -433,10 +482,31 @@ export const GameHud: React.FC<GameHudProps> = ({
 							</button>
 							<button
 								type="button"
+								onClick={onOpenSaveLoad}
+								className="rounded-lg border border-stone-600 bg-stone-800 px-4 py-2.5 text-sm font-semibold text-stone-100 hover:bg-stone-700"
+							>
+								Save / Load Shift
+							</button>
+							<button
+								type="button"
+								onClick={onOpenCheats}
+								className="rounded-lg border border-stone-600 bg-stone-800 px-4 py-2.5 text-sm font-semibold text-stone-100 hover:bg-stone-700"
+							>
+								Cheat Console [~]
+							</button>
+							<button
+								type="button"
 								onClick={onOpenSettings}
 								className="rounded-lg border border-stone-600 bg-stone-800 px-4 py-2.5 text-sm font-semibold text-stone-100 hover:bg-stone-700"
 							>
-								Wire Color Settings
+								Lighting &amp; Wire Settings
+							</button>
+							<button
+								type="button"
+								onClick={onOpenDevEditor}
+								className="rounded-lg border border-sky-500/50 bg-sky-950/90 px-4 py-2.5 text-sm font-semibold text-sky-200 hover:bg-sky-900"
+							>
+								Developer Editor [F10]
 							</button>
 							<button
 								type="button"

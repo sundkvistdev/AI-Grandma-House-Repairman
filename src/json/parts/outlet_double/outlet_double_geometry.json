@@ -1,0 +1,83 @@
+{
+	"hitboxSize": [0.34, 0.24, 0.34],
+	"terminalPostMode": "ring",
+	"elements": [
+		{
+			"role": "base",
+			"shape": "box",
+			"size": [0.22, 0.11, 0.034],
+			"pos": [0, 0, 0.014],
+			"material": "ironRustic"
+		},
+		{
+			"role": "base",
+			"shape": "box",
+			"size": [0.23, 0.115, 0.008],
+			"pos": [0, 0, 0.03],
+			"material": "steelBrushed"
+		},
+		{
+			"role": "cover",
+			"shape": "box",
+			"size": [0.26, 0.135, 0.018],
+			"pos": [0, 0, 0.04],
+			"material": "#ebe6dc",
+			"roughness": 0.45
+		},
+		{
+			"role": "cover",
+			"shape": "cylinder",
+			"radiusTop": 0.042,
+			"radiusBottom": 0.042,
+			"height": 0.014,
+			"segments": 20,
+			"pos": [-0.062, 0, 0.047],
+			"rot": [1.5708, 0, 0],
+			"material": "#262a33"
+		},
+		{
+			"role": "cover",
+			"shape": "cylinder",
+			"radiusTop": 0.042,
+			"radiusBottom": 0.042,
+			"height": 0.014,
+			"segments": 20,
+			"pos": [0.062, 0, 0.047],
+			"rot": [1.5708, 0, 0],
+			"material": "#262a33"
+		},
+		{
+			"role": "cover",
+			"shape": "box",
+			"size": [0.009, 0.012, 0.014],
+			"pos": [-0.062, 0.036, 0.052],
+			"material": "brassPolished"
+		},
+		{
+			"role": "cover",
+			"shape": "box",
+			"size": [0.009, 0.012, 0.014],
+			"pos": [0.062, 0.036, 0.052],
+			"material": "brassPolished"
+		}
+	],
+	"subparts": [
+		{
+			"id": "neon_power_pilot",
+			"type": "subpart",
+			"template": "indicator_bulb",
+			"role": "cover",
+			"pos": [0, 0.044, 0.049],
+			"signalBindingIn": "voltage",
+			"templateArgs": {
+				"offColor": "#281a18",
+				"onColor": "#ff5a1f",
+				"radius": 0.008,
+				"thresholdV": 120,
+				"emissiveIntensity": 2.0
+			}
+		}
+	]
+}
+
+

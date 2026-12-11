@@ -1,15 +1,22 @@
 import * as THREE from "three";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { ElectricalCatalog } from "../simulation/ElectricalCatalog";
 import { ElectricalCatalogTypes } from "../simulation/ElectricalCatalogTypes";
 import { CircuitSolverTypes } from "../simulation/CircuitSolverTypes";
 import { HouseLayout, HouseLayoutTypes } from "../simulation/HouseLayout";
 import { GrandmaPathfinder } from "../simulation/GrandmaPathfinder";
+import { GraphicsSettings } from "../simulation/GraphicsSettings";
+import { GraphicsSettingsTypes } from "../simulation/GraphicsSettingsTypes";
 import { HouseMaterials, HouseMaterialPalette } from "./HouseMaterials";
 import { HouseBuilder } from "./HouseBuilder";
 import { FixtureMeshes, FixtureVisualHandle } from "./FixtureMeshes";
 import { GrandmaActor, GrandmaActorHandle } from "./GrandmaActor";
 import { SparkPool } from "./SparkPool";
+import { PartSubpartEngine } from "./PartSubpartEngine";
 
 export interface CrosshairTargetInfo {
 	label: string;
@@ -59,6 +66,8 @@ export interface ViewportExternalState {
 	headlampOn: boolean;
 	cutsceneActive: boolean;
 	grandmaShocked: boolean;
+	graphicsSettings: GraphicsSettingsTypes.GraphicsSettings;
+	houseRevision?: number;
 }
 
 interface GrandmaSegment {
@@ -95,11 +104,17 @@ export class HouseViewport {
 	private readonly hemiLight: THREE.HemisphereLight;
 	private readonly skyKeyLight: THREE.DirectionalLight;
 	private readonly streetRimLight: THREE.PointLight;
+	private readonly streetFlareSprite: THREE.Sprite;
 	private readonly headlamp: THREE.SpotLight;
 
-	private readonly surfaceMeshes: THREE.Mesh[];
-	private readonly slotRings: Map<string, THREE.Mesh>;
-	private readonly frontDoorPivot: THREE.Group;
+	private composer: EffectComposer | null = null;
+	private bloomPass: UnrealBloomPass | null = null;
+	private graphicsSettings: GraphicsSettingsTypes.GraphicsSettings;
+
+	private houseRoot: THREE.Group;
+	private surfaceMeshes: THREE.Mesh[];
+	private slotRings: Map<string, THREE.Mesh>;
+	private frontDoorPivot: THREE.Group;
 	private frontDoorAngle = 0;
 
 	private readonly fixtureGroup = new THREE.Group();
@@ -146,6 +161,8 @@ export class HouseViewport {
 	private lastCableSignature = "";
 	private lastFixtureSignature = "";
 	private lastTimeOfDay: ElectricalCatalogTypes.TimeOfDayMode | null = null;
+	private lastHouseRevision = -1;
+	private lastActiveHouseId = HouseLayout.getActiveHouseId();
 	private highlightedCableId: string | null = null;
 	private highlightedFixtureId: string | null = null;
 
@@ -185,13 +202,19 @@ export class HouseViewport {
 			antialias: !this.isSoftwareGl,
 			powerPreference: "high-performance",
 		});
+		this.graphicsSettings = initialState.graphicsSettings ?? GraphicsSettings.getDefault();
+		const w = container.clientWidth || window.innerWidth;
+		const h = Math.max(1, container.clientHeight || window.innerHeight);
+
 		this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 		this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
 		this.renderer.toneMappingExposure = 1.1;
-		this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
-		this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+		this.renderer.setPixelRatio(
+			this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2) * this.graphicsSettings.pixelRatioScale,
+		);
+		this.renderer.shadowMap.enabled = !this.isSoftwareGl && this.graphicsSettings.shadowsEnabled;
 		this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-		this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
+		this.renderer.setSize(w, h);
 
 		this.renderer.domElement.style.display = "block";
 		this.renderer.domElement.style.width = "100%";
@@ -209,7 +232,7 @@ export class HouseViewport {
 		this.scene.environmentIntensity = 0.25;
 		pmrem.dispose();
 
-		const aspect = (container.clientWidth || window.innerWidth) / Math.max(1, container.clientHeight || window.innerHeight);
+		const aspect = w / h;
 		this.camera = new THREE.PerspectiveCamera(68, aspect, 0.08, 90);
 		this.scene.add(this.camera);
 
@@ -219,8 +242,11 @@ export class HouseViewport {
 		this.skyKeyLight = new THREE.DirectionalLight(0x7aa4e0, 0.22);
 		this.skyKeyLight.position.set(-9, 13, 8);
 		if (!this.isSoftwareGl) {
-			this.skyKeyLight.castShadow = true;
-			this.skyKeyLight.shadow.mapSize.set(1024, 1024);
+			this.skyKeyLight.castShadow = this.graphicsSettings.shadowsEnabled;
+			this.skyKeyLight.shadow.mapSize.set(
+				this.graphicsSettings.shadowMapSize,
+				this.graphicsSettings.shadowMapSize,
+			);
 			this.skyKeyLight.shadow.camera.near = 1;
 			this.skyKeyLight.shadow.camera.far = 36;
 			this.skyKeyLight.shadow.camera.left = -12;
@@ -235,6 +261,19 @@ export class HouseViewport {
 		this.streetRimLight.position.set(-5.2, 3.6, 6.4);
 		this.scene.add(this.streetRimLight);
 
+		const streetFlareMat = new THREE.SpriteMaterial({
+			map: PartSubpartEngine.getSharedFlareTexture(),
+			color: new THREE.Color(0xffca7a),
+			transparent: true,
+			opacity: 0.36,
+			blending: THREE.AdditiveBlending,
+			depthWrite: false,
+		});
+		this.streetFlareSprite = new THREE.Sprite(streetFlareMat);
+		this.streetFlareSprite.position.set(-5.2, 3.85, 6.4);
+		this.streetFlareSprite.scale.set(0.75, 0.75, 1);
+		this.scene.add(this.streetFlareSprite);
+
 		this.palette = HouseMaterials.create(this.renderer, this.isSoftwareGl);
 
 		// Brighter, warmer, flimsy incandescent headlamp with realistic projector cookie
@@ -246,10 +285,26 @@ export class HouseViewport {
 		this.camera.add(this.headlamp.target);
 
 		const builtHouse = HouseBuilder.build(this.palette);
+		this.houseRoot = builtHouse.root;
 		this.surfaceMeshes = builtHouse.surfaceMeshes;
 		this.slotRings = builtHouse.slotRings;
 		this.frontDoorPivot = builtHouse.frontDoorPivot;
-		this.scene.add(builtHouse.root);
+		this.scene.add(this.houseRoot);
+
+		if (!this.isSoftwareGl) {
+			const composer = new EffectComposer(this.renderer);
+			composer.addPass(new RenderPass(this.scene, this.camera));
+			const bloomPass = new UnrealBloomPass(
+				new THREE.Vector2(w, h),
+				this.graphicsSettings.bloomStrength,
+				this.graphicsSettings.bloomRadius,
+				this.graphicsSettings.bloomThreshold,
+			);
+			composer.addPass(bloomPass);
+			composer.addPass(new OutputPass());
+			this.composer = composer;
+			this.bloomPass = bloomPass;
+		}
 
 		this.scene.add(this.fixtureGroup);
 		this.scene.add(this.cableGroup);
@@ -386,9 +441,69 @@ export class HouseViewport {
 		return segments;
 	}
 
+	private applyGraphicsSettings(nextGraphics: GraphicsSettingsTypes.GraphicsSettings): void {
+		this.graphicsSettings = nextGraphics;
+		if (!this.isSoftwareGl) {
+			this.renderer.setPixelRatio(
+				Math.min(window.devicePixelRatio, 2) * nextGraphics.pixelRatioScale,
+			);
+			this.renderer.shadowMap.enabled = nextGraphics.shadowsEnabled;
+			this.skyKeyLight.castShadow = nextGraphics.shadowsEnabled;
+			if (this.skyKeyLight.shadow.mapSize.x !== nextGraphics.shadowMapSize) {
+				this.skyKeyLight.shadow.mapSize.set(nextGraphics.shadowMapSize, nextGraphics.shadowMapSize);
+				this.skyKeyLight.shadow.map?.dispose();
+				this.skyKeyLight.shadow.map = null;
+			}
+			if (this.bloomPass) {
+				this.bloomPass.strength = nextGraphics.bloomStrength;
+				this.bloomPass.radius = nextGraphics.bloomRadius;
+				this.bloomPass.threshold = nextGraphics.bloomThreshold;
+			}
+		}
+
+		const nightMode = this.externalState.timeOfDay === "night";
+		this.streetFlareSprite.visible = nextGraphics.flaresEnabled && nightMode;
+		(this.streetFlareSprite.material as THREE.SpriteMaterial).opacity =
+			0.85 * nextGraphics.flareIntensity;
+	}
+
+	public reloadHouseBundle(): void {
+		if (this.houseRoot) {
+			this.scene.remove(this.houseRoot);
+			this.houseRoot.traverse((obj) => {
+				if ((obj as THREE.Mesh).geometry) {
+					(obj as THREE.Mesh).geometry.dispose();
+				}
+			});
+		}
+		const builtHouse = HouseBuilder.build(this.palette);
+		this.houseRoot = builtHouse.root;
+		this.surfaceMeshes = builtHouse.surfaceMeshes;
+		this.slotRings = builtHouse.slotRings;
+		this.frontDoorPivot = builtHouse.frontDoorPivot;
+		this.scene.add(this.houseRoot);
+		this.lastFixtureSignature = "";
+		this.lastCableSignature = "";
+		this.lastActiveHouseId = HouseLayout.getActiveHouseId();
+		GrandmaPathfinder.invalidateCache();
+		this.rebuildFixtures();
+		this.rebuildCables();
+		GrandmaActor.setSleepingPose(this.grandmaHandle.group);
+	}
+
 	public syncExternalState(next: ViewportExternalState): void {
 		this.externalState = next;
+		const revChanged = next.houseRevision !== undefined && next.houseRevision !== this.lastHouseRevision;
+		const idChanged = HouseLayout.getActiveHouseId() !== this.lastActiveHouseId;
+		if (revChanged || idChanged) {
+			this.lastHouseRevision = next.houseRevision ?? this.lastHouseRevision;
+			this.reloadHouseBundle();
+		}
+
 		this.applyLightingMode(next.timeOfDay);
+		if (next.graphicsSettings) {
+			this.applyGraphicsSettings(next.graphicsSettings);
+		}
 
 		const fixSig = next.fixtures
 			.map((f) => `${f.id}:${f.exploded}:${f.coverRemoved}:${f.installedBulb?.bulbType ?? "none"}`)
@@ -398,19 +513,58 @@ export class HouseViewport {
 			this.lastFixtureSignature = fixSig;
 		}
 
-		let shadowLampBudget = this.isSoftwareGl ? 0 : 2;
-		for (const f of next.fixtures) {
+		// Sort fixtures by distance to camera so nearest maxActiveLights get dynamic emission
+		const camPos = this.camera.position;
+		const orderedFixtures = [...next.fixtures].sort((a, b) => {
+			const da = Math.hypot(a.position.x - camPos.x, a.position.y - camPos.y, a.position.z - camPos.z);
+			const db = Math.hypot(b.position.x - camPos.x, b.position.y - camPos.y, b.position.z - camPos.z);
+			return da - db;
+		});
+
+		let shadowLampBudget = this.isSoftwareGl || !this.graphicsSettings.shadowsEnabled ? 0 : 2;
+		let activeLightBudget = this.graphicsSettings.maxActiveLights;
+
+		for (const f of orderedFixtures) {
 			const handle = this.fixtureHandles.get(f.id);
 			if (!handle) continue;
 			const lampSim = next.simResult.lamps[f.id];
-			const brightness = lampSim?.brightness ?? 0;
-			const isLit = Boolean(f.installedBulb && !f.installedBulb.burnedOut && !f.exploded && brightness > 0.02);
+			const appSim = next.simResult.appliances[f.id];
+			const outSim = next.simResult.outlets[f.id];
+			const swSim = next.simResult.switches[f.id];
+
+			const voltageV =
+				lampSim?.terminalVoltageDiffV ??
+				appSim?.terminalVoltageDiffV ??
+				outSim?.terminalVoltageDiffV ??
+				(swSim?.livePresent ? 230 : 0);
+			const currentA = lampSim?.currentA ?? appSim?.currentA ?? 0;
+			const brightness = lampSim?.brightness ?? (appSim?.heatingActive ? 1 : 0);
+			const heatingActive = Boolean(appSim?.heatingActive);
+
+			const hasLightSubparts = handle.subpartHandles.some((sh) => sh.kind === "light_source");
+			const wantsLight = hasLightSubparts && !f.exploded && (brightness > 0.02 || heatingActive || voltageV > 25);
+
+			let allowLightEmission = false;
+			if (wantsLight && activeLightBudget > 0) {
+				allowLightEmission = true;
+				activeLightBudget--;
+			}
+
 			let allowShadowCast = false;
-			if (isLit && handle.bulbLight && shadowLampBudget > 0) {
+			if (allowLightEmission && shadowLampBudget > 0 && brightness > 0.05) {
 				allowShadowCast = true;
 				shadowLampBudget--;
 			}
-			FixtureMeshes.syncFixtureVisuals(handle, f, brightness, f.exploded, allowShadowCast);
+
+			FixtureMeshes.syncFixtureVisuals(
+				handle,
+				f,
+				{ voltageV, currentA, brightness, heatingActive },
+				f.exploded,
+				this.graphicsSettings,
+				allowShadowCast,
+				allowLightEmission,
+			);
 			if (f.slotId) {
 				const ring = this.slotRings.get(f.slotId);
 				if (ring) {
@@ -463,10 +617,55 @@ export class HouseViewport {
 		this.playerPos = { ...spawn };
 		this.yaw = 0;
 		this.pitch = -0.05;
+		this.lastRoom = HouseLayout.getRoomAt(this.playerPos);
 		this.grandmaTourRunning = false;
 		this.frontDoorAngle = 0;
 		this.frontDoorPivot.rotation.y = 0;
 		GrandmaActor.setSleepingPose(this.grandmaHandle.group);
+	}
+
+	public getPlayerPose(): {
+		position: ElectricalCatalogTypes.Vec3;
+		yaw: number;
+		pitch: number;
+		room: ElectricalCatalogTypes.RoomId;
+	} {
+		return {
+			position: { ...this.playerPos },
+			yaw: this.yaw,
+			pitch: this.pitch,
+			room: this.lastRoom,
+		};
+	}
+
+	public setPlayerPose(pose: {
+		position: ElectricalCatalogTypes.Vec3;
+		yaw: number;
+		pitch: number;
+		room?: ElectricalCatalogTypes.RoomId;
+	}): void {
+		this.playerPos = { ...pose.position };
+		this.yaw = pose.yaw;
+		this.pitch = pose.pitch;
+		const resolvedRoom = pose.room ?? HouseLayout.getRoomAt(this.playerPos);
+		this.lastRoom = resolvedRoom;
+		this.callbacks.onRoomChange(resolvedRoom);
+	}
+
+	public getCameraState(): {
+		position: ElectricalCatalogTypes.Vec3;
+		yaw: number;
+		pitch: number;
+	} {
+		return {
+			position: { ...this.playerPos },
+			yaw: this.yaw,
+			pitch: this.pitch,
+		};
+	}
+
+	public setCameraState(position: ElectricalCatalogTypes.Vec3, yaw: number, pitch: number): void {
+		this.setPlayerPose({ position, yaw, pitch });
 	}
 
 	public triggerExplosionFx(pos: ElectricalCatalogTypes.Vec3): void {
@@ -491,10 +690,10 @@ export class HouseViewport {
 			ring.visible = true;
 		}
 
-		let pointLightBudget = 4;
+		let pointLightBudget = 12;
 		for (const f of this.externalState.fixtures) {
-			const allowLight = f.kind === "lamp" && pointLightBudget > 0;
-			if (allowLight) {
+			const allowLight = pointLightBudget > 0;
+			if (allowLight && f.kind === "lamp") {
 				pointLightBudget--;
 			}
 			const handle = FixtureMeshes.buildFixture(f, this.palette, allowLight);
@@ -611,6 +810,8 @@ export class HouseViewport {
 		this.camera.aspect = w / h;
 		this.camera.updateProjectionMatrix();
 		this.renderer.setSize(w, h);
+		this.composer?.setSize(w, h);
+		this.bloomPass?.setSize(w, h);
 	}
 
 	private bindEvents(): void {
@@ -995,7 +1196,16 @@ export class HouseViewport {
 		this.setHighlightedCable(hit.cableId);
 		this.setHighlightedFixture(hit.fixtureId);
 
-		if (tool === "hammer" && !hit.fixtureId && hit.surfaceHit && selItem && (selItem.kind === "switch" || selItem.kind === "lamp_base")) {
+		if (
+			tool === "hammer" &&
+			!hit.fixtureId &&
+			hit.surfaceHit &&
+			selItem &&
+			(selItem.kind === "switch" ||
+				selItem.kind === "lamp_base" ||
+				selItem.kind === "outlet" ||
+				selItem.kind === "appliance")
+		) {
 			this.hologramMesh.visible = true;
 			this.hologramMesh.position.copy(hit.surfaceHit.point);
 			const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), hit.surfaceHit.normal);
@@ -1120,13 +1330,65 @@ export class HouseViewport {
 							? "LMB: Open Full-Screen CAD Connection Editor"
 							: "LMB: Screw / Unscrew Selected Bulb";
 					}
+				} else if (fx.kind === "outlet") {
+					const def = ElectricalCatalog.OUTLETS[fx.subType as ElectricalCatalogTypes.OutletTypeId];
+					const outState = this.externalState.simResult.outlets[fx.id];
+					label = `${def?.name ?? fx.subType}${fx.coverRemoved ? " (Opened)" : outState?.energized ? (outState.peProperlyGrounded ? " · 230V Grounded" : " · NO PE EARTH") : ""}`;
+					if (tool === "screwdriver") {
+						subLabel = fx.coverRemoved ? "LMB: Screw Faceplate Back On" : "RMB: Unscrew Outlet Faceplate";
+					} else if (tool === "hammer") {
+						subLabel = "RMB: Pull Outlet from Wall";
+						if (!fx.coverRemoved) {
+							warning = "Disassemble faceplate with Screwdriver (RMB) before pulling out!";
+						}
+					} else if (tool === "wire") {
+						subLabel =
+							this.externalState.draftCablePoints.length > 0
+								? "LMB: Finish Cable Run Here · RMB: Cancel Node"
+								: "LMB: Start Cable Run Here";
+					} else if (tool === "tagger") {
+						subLabel = "LMB: Label Cables Attached to This Outlet";
+					} else if (tool === "hand") {
+						subLabel = fx.coverRemoved
+							? "LMB: Open Full-Screen CAD Connection Editor"
+							: "Screwed shut — RMB with Screwdriver to wire L/N/PE";
+					}
+				} else if (fx.kind === "appliance") {
+					const def = ElectricalCatalog.APPLIANCES[fx.subType as ElectricalCatalogTypes.ApplianceTypeId];
+					const appState = this.externalState.simResult.appliances[fx.id];
+					label = `${def?.name ?? fx.subType}${fx.coverRemoved ? " (Opened)" : appState?.heatingActive ? ` · HEATING (${appState.powerW.toFixed(0)}W)` : fx.leftRockerOn ? " · Switch ON (No 230V)" : " · Switch OFF"}`;
+					if (tool === "screwdriver") {
+						subLabel = fx.coverRemoved ? "LMB: Screw Junction Cover Back On" : "RMB: Unscrew Terminal Cover";
+					} else if (tool === "hammer") {
+						subLabel = "RMB: Uninstall Appliance from Wall";
+						if (!fx.coverRemoved) {
+							warning = "Disassemble cover with Screwdriver (RMB) before uninstalling!";
+						}
+					} else if (tool === "wire") {
+						subLabel =
+							this.externalState.draftCablePoints.length > 0
+								? "LMB: Finish Cable Run Here · RMB: Cancel Node"
+								: "LMB: Start Cable Run Here";
+					} else if (tool === "tagger") {
+						subLabel = "LMB: Label Cables Attached to This Appliance";
+					} else if (tool === "hand") {
+						subLabel = fx.coverRemoved
+							? "LMB: Open Full-Screen CAD Connection Editor"
+							: "LMB: Toggle Appliance Power Switch ON/OFF";
+					}
 				}
 
 				if (tool === "multimeter") {
 					const lampState = this.externalState.simResult.lamps[fx.id];
 					const swState = this.externalState.simResult.switches[fx.id];
+					const outState = this.externalState.simResult.outlets[fx.id];
+					const appState = this.externalState.simResult.appliances[fx.id];
 					if (lampState) {
 						meterReadout = `${lampState.terminalVoltageDiffV.toFixed(1)} V · ${lampState.currentA.toFixed(2)} A · Chassis ${lampState.chassisVoltageV.toFixed(0)} V`;
+					} else if (outState) {
+						meterReadout = `${outState.terminalVoltageDiffV.toFixed(1)} V · ${outState.peProperlyGrounded ? "PE OK" : "PE UNBONDED"} · PE ${outState.chassisVoltageV.toFixed(0)} V`;
+					} else if (appState) {
+						meterReadout = `${appState.terminalVoltageDiffV.toFixed(1)} V · ${appState.currentA.toFixed(2)} A (${appState.powerW.toFixed(0)} W) · ${appState.peProperlyGrounded ? "PE OK" : "PE UNBONDED"}`;
 					} else if (swState) {
 						meterReadout = `${swState.livePresent ? "230.0 V LIVE" : "0.0 V"} · PE ${swState.chassisVoltageV.toFixed(0)} V`;
 					} else {
@@ -1136,12 +1398,18 @@ export class HouseViewport {
 			}
 		} else if (hit.surfaceHit) {
 			if (tool === "hammer") {
-				if (selItem && (selItem.kind === "switch" || selItem.kind === "lamp_base")) {
+				if (
+					selItem &&
+					(selItem.kind === "switch" ||
+						selItem.kind === "lamp_base" ||
+						selItem.kind === "outlet" ||
+						selItem.kind === "appliance")
+				) {
 					label = hit.surfaceHit.slotId ? "Recommended Blueprint Slot" : "Wall / Ceiling Surface";
 					subLabel = `LMB: Mount ${selItem.label} (Q/E cycles inventory)`;
 				} else {
 					label = "Hammer Ready";
-					warning = "Use Q/E to select a Switch or Lamp Base from inventory to mount.";
+					warning = "Use Q/E to select a Switch, Lamp Base, Outlet, or Appliance from inventory to mount.";
 				}
 			} else if (tool === "wire") {
 				if (this.externalState.draftCablePoints.length > 0) {
@@ -1155,7 +1423,7 @@ export class HouseViewport {
 					subLabel = "LMB: Add Node · RMB: Undo Node";
 				} else {
 					label = "Wire Routing Tool";
-					subLabel = "Aim at Breaker, Switch, or Lamp and LMB to begin cable run";
+					subLabel = "Aim at Breaker, Switch, Outlet, Radiator, Boiler, or Lamp and LMB to begin cable run";
 				}
 			} else if (tool === "tagger") {
 				label = "Cable Tagger";
@@ -1327,11 +1595,17 @@ export class HouseViewport {
 			const moveX = (-sinY * fNorm + cosY * sNorm) * speed * dt;
 			const moveZ = (-cosY * fNorm - sinY * sNorm) * speed * dt;
 
-			this.playerPos = HouseLayout.resolvePlayerMovement(this.playerPos, {
-				x: this.playerPos.x + moveX,
-				y: this.playerPos.y,
-				z: this.playerPos.z + moveZ,
-			});
+			const dynColliders = HouseLayout.buildPlacedFixtureColliders(this.externalState.fixtures);
+			this.playerPos = HouseLayout.resolvePlayerMovement(
+				this.playerPos,
+				{
+					x: this.playerPos.x + moveX,
+					y: this.playerPos.y,
+					z: this.playerPos.z + moveZ,
+				},
+				false,
+				dynColliders,
+			);
 
 			const room = HouseLayout.getRoomAt(this.playerPos);
 			if (room !== this.lastRoom) {
@@ -1373,7 +1647,11 @@ export class HouseViewport {
 			this.callbacks.onFrameSimTick(dt);
 		}
 
-		this.renderer.render(this.scene, this.camera);
+		if (!this.isSoftwareGl && this.graphicsSettings.bloomEnabled && this.composer) {
+			this.composer.render();
+		} else {
+			this.renderer.render(this.scene, this.camera);
+		}
 		this.scheduleNextFrame();
 	};
 

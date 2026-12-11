@@ -1,0 +1,46 @@
+{
+	"missionId": "mission1",
+	"title": "Heating & Heavy Power Upgrade",
+	"subtitle": "Outlets, 2kW Radiator & 3kW Basement Boiler",
+	"startingCash": 420,
+	"tasks": [
+		{
+			"id": "task_kitchen_outlet",
+			"room": "kitchen",
+			"title": "Wire Kitchen Grounded Outlet",
+			"description": "Mount a grounded wall outlet (Single or Twin) in the Kitchen and wire L, N, and PE earth properly.",
+			"requiredOutletTypes": ["outlet_single", "outlet_double"],
+			"requiredOutletCount": 1,
+			"requireGroundedOutlet": true,
+			"requireClosedCover": true
+		},
+		{
+			"id": "task_bedroom_radiator",
+			"room": "bedroom",
+			"title": "Install & Wire Bedroom Radiator (2kW)",
+			"description": "Mount the Electric Convector Radiator (2000W) in Grandma's upstairs Bedroom, wire L/N/PE with copper cable, close the cover, and switch it ON.",
+			"requiredApplianceTypes": ["radiator_electric"],
+			"requiredApplianceCount": 1,
+			"requireActiveAppliance": true,
+			"requireClosedCover": true
+		},
+		{
+			"id": "task_basement_boiler",
+			"room": "basement",
+			"title": "Wire Basement Hot Water Boiler (3kW)",
+			"description": "Mount the 3000W Hot Water Tank Boiler in the Basement, run >=1.5mm² copper cable (~13A load) to L, N, and PE earth, close the cover, and switch it ON.",
+			"requiredApplianceTypes": ["boiler_water"],
+			"requiredApplianceCount": 1,
+			"requireActiveAppliance": true,
+			"requireClosedCover": true
+		},
+		{
+			"id": "task_grandma",
+			"room": "bedroom",
+			"title": "Grandma Heating & Power Inspection",
+			"description": "Meet Grandma upstairs or trigger the 3:00 AM inspection once the outlets, radiator, and boiler are safely energized.",
+			"isGrandmaInspection": true
+		}
+	]
+}
+

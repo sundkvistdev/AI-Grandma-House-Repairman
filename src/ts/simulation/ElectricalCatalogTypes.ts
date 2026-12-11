@@ -3,21 +3,27 @@ export namespace ElectricalCatalogTypes {
 
 	export type TimeOfDayMode = "night" | "day";
 
-	export type SwitchTypeId = "type1" | "type5" | "type6" | "type7";
+	export type SwitchTypeId = "type1" | "type5" | "type6" | "type7" | (string & {});
 	export type LampBaseTypeId =
 		| "fixed_plastic"
 		| "fixed_brass"
 		| "fixed_gold"
 		| "coiled_cord"
 		| "basic_cord"
-		| "chain_rustic";
+		| "chain_rustic"
+		| (string & {});
 
 	export type BulbTypeId =
 		| "incandescent_60"
 		| "incandescent_100"
 		| "incandescent_200"
 		| "led_9"
-		| "mercury_23";
+		| "mercury_23"
+		| (string & {});
+
+	export type OutletTypeId = "outlet_single" | "outlet_double" | (string & {});
+
+	export type ApplianceTypeId = "radiator_electric" | "boiler_water" | (string & {});
 
 	export type ConductorMaterialId = "copper" | "aluminum" | "tinned_alloy";
 
@@ -30,7 +36,8 @@ export namespace ElectricalCatalogTypes {
 		| "stairwell"
 		| "landing"
 		| "bedroom"
-		| "exterior";
+		| "exterior"
+		| (string & {});
 
 	export type CoreRole = "L1" | "L2" | "L3" | "N" | "E";
 
@@ -99,9 +106,35 @@ export namespace ElectricalCatalogTypes {
 		maxOvervoltageRatio: number;
 	}
 
+	export interface OutletCatalogItem {
+		id: OutletTypeId;
+		name: string;
+		codeName: string;
+		description: string;
+		price: number;
+		lidName: string;
+		ratedAmps: number;
+		isConductiveChassis: boolean;
+		terminals: TerminalDef[];
+	}
+
+	export interface ApplianceCatalogItem {
+		id: ApplianceTypeId;
+		name: string;
+		codeName: string;
+		description: string;
+		price: number;
+		lidName: string;
+		watts: number;
+		ratedAmps: number;
+		isConductiveChassis: boolean;
+		hasRockerSwitch: boolean;
+		terminals: TerminalDef[];
+	}
+
 	export interface InventoryItem {
 		uid: string;
-		kind: "switch" | "lamp_base" | "bulb" | "cable" | "lid";
+		kind: "switch" | "lamp_base" | "outlet" | "appliance" | "bulb" | "cable" | "lid";
 		itemId: string;
 		label: string;
 		quantity: number;
@@ -149,7 +182,7 @@ export namespace ElectricalCatalogTypes {
 
 	export interface PlacedFixture {
 		id: string;
-		kind: "breaker" | "switch" | "lamp";
+		kind: "breaker" | "switch" | "lamp" | "outlet" | "appliance";
 		subType: string;
 		room: RoomId;
 		position: Vec3;
@@ -182,9 +215,17 @@ export namespace ElectricalCatalogTypes {
 		requiredSwitchCount?: number;
 		requiredLampTypes?: LampBaseTypeId[];
 		requiredBulbCategory?: BulbTypeId[];
+		requiredOutletTypes?: OutletTypeId[];
+		requiredOutletCount?: number;
+		requireGroundedOutlet?: boolean;
+		requiredApplianceTypes?: ApplianceTypeId[];
+		requiredApplianceCount?: number;
+		requireActiveAppliance?: boolean;
 		requireIndependentControl?: boolean;
 		requireTwoWayToggle?: boolean;
 		requireClosedCover?: boolean;
 		isGrandmaInspection?: boolean;
 	}
 }
+
+

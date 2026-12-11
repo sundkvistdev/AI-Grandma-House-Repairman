@@ -2,6 +2,7 @@ import { ElectricalCatalog } from "./ElectricalCatalog";
 import { ElectricalCatalogTypes } from "./ElectricalCatalogTypes";
 import { CircuitSolverTypes } from "./CircuitSolverTypes";
 import { WireColorConventions } from "./WireColorConventions";
+import { PartSubpartUtils } from "./PartSubpartUtils";
 
 interface ResistorEdge {
 	a: number;
@@ -202,12 +203,12 @@ export const CircuitSolver = {
 			}
 		}
 
-		// Lamp filament / driver loads
+		// Lamp filament / driver loads & standalone light_source subparts
 		for (const f of fixtures) {
-			if (f.kind !== "lamp" || f.exploded) {
+			if (f.exploded) {
 				continue;
 			}
-			if (f.installedBulb && !f.installedBulb.burnedOut) {
+			if (f.kind === "lamp" && f.installedBulb && !f.installedBulb.burnedOut) {
 				const bulbDef = ElectricalCatalog.BULBS[f.installedBulb.bulbType];
 				if (bulbDef) {
 					const rBulb = (MAINS_VOLTAGE_RMS * MAINS_VOLTAGE_RMS) / bulbDef.watts;
@@ -215,6 +216,42 @@ export const CircuitSolver = {
 					const idxN = getOrCreateNode(`${f.id}:N`);
 					edges.push({ a: idxL, b: idxN, resistance: rBulb });
 				}
+			}
+
+			// Standalone light_source subparts (integrated LEDs/indicators drawing power from JSON definition)
+			const geoDef = ElectricalCatalog.getGeometryForFixture(f);
+			const lightSpecs = PartSubpartUtils.collectLightSources(geoDef);
+			for (const spec of lightSpecs) {
+				if (spec.useInstalledBulb || spec.watts <= 0) {
+					continue;
+				}
+				if (
+					(spec.signalBindingIn === "is_on" ||
+						spec.signalBindingIn === "heating_active" ||
+						spec.signalBindingIn === "left_rocker") &&
+					!f.leftRockerOn
+				) {
+					continue;
+				}
+				const ratedV = spec.ratedVoltage > 0 ? spec.ratedVoltage : MAINS_VOLTAGE_RMS;
+				const rSub = (ratedV * ratedV) / spec.watts;
+				const idxL = getOrCreateNode(`${f.id}:L`);
+				const idxN = getOrCreateNode(`${f.id}:N`);
+				edges.push({ a: idxL, b: idxN, resistance: rSub });
+			}
+		}
+
+		// Heavy appliance resistive loads (Electric Radiator / Hot Water Boiler)
+		for (const f of fixtures) {
+			if (f.kind !== "appliance" || f.exploded || !f.leftRockerOn) {
+				continue;
+			}
+			const appDef = ElectricalCatalog.APPLIANCES[f.subType as ElectricalCatalogTypes.ApplianceTypeId];
+			if (appDef && appDef.watts > 0) {
+				const rLoad = (MAINS_VOLTAGE_RMS * MAINS_VOLTAGE_RMS) / appDef.watts;
+				const idxL = getOrCreateNode(`${f.id}:L`);
+				const idxN = getOrCreateNode(`${f.id}:N`);
+				edges.push({ a: idxL, b: idxN, resistance: rLoad });
 			}
 		}
 
@@ -375,9 +412,11 @@ export const CircuitSolver = {
 				const bulbDef = ElectricalCatalog.BULBS[f.installedBulb.bulbType];
 				if (bulbDef) {
 					const rBulb = (MAINS_VOLTAGE_RMS * MAINS_VOLTAGE_RMS) / bulbDef.watts;
-					currentA = diffV / rBulb;
-					powerW = diffV * currentA;
-					totalLoadWatts += powerW;
+					const bCurr = diffV / rBulb;
+					const bPower = diffV * bCurr;
+					currentA += bCurr;
+					powerW += bPower;
+					totalLoadWatts += bPower;
 
 					if (diffV >= 110) {
 						lit = true;
@@ -397,6 +436,28 @@ export const CircuitSolver = {
 							message: `${bulbDef.name} over-volted (${diffV.toFixed(0)} V)!`,
 							severity: "critical",
 						});
+					}
+				}
+			}
+
+			if (!f.exploded) {
+				const geoDef = ElectricalCatalog.getGeometryForFixture(f);
+				const lightSpecs = PartSubpartUtils.collectLightSources(geoDef);
+				for (const spec of lightSpecs) {
+					if (spec.useInstalledBulb || spec.watts <= 0) {
+						continue;
+					}
+					const ratedV = spec.ratedVoltage > 0 ? spec.ratedVoltage : MAINS_VOLTAGE_RMS;
+					const rSub = (ratedV * ratedV) / spec.watts;
+					const sCurr = diffV / rSub;
+					const sPower = diffV * sCurr;
+					currentA += sCurr;
+					powerW += sPower;
+					totalLoadWatts += sPower;
+					const subDim = PartSubpartUtils.computeSignalDimFactor(diffV, ratedV, spec.dimThresholdV);
+					if (subDim > 0.02) {
+						lit = true;
+						brightness = Math.max(brightness, Math.min(1.25, subDim));
 					}
 				}
 			}
@@ -463,6 +524,131 @@ export const CircuitSolver = {
 			};
 		}
 
+		// Compute metallic continuity from any node to main breaker PE_MAIN (excluding groundIdx)
+		const peAdj = new Map<number, number[]>();
+		for (const edge of edges) {
+			if (edge.a === groundIdx || edge.b === groundIdx || edge.resistance > 15) {
+				continue;
+			}
+			if (!peAdj.has(edge.a)) peAdj.set(edge.a, []);
+			if (!peAdj.has(edge.b)) peAdj.set(edge.b, []);
+			peAdj.get(edge.a)!.push(edge.b);
+			peAdj.get(edge.b)!.push(edge.a);
+		}
+		const bondedEarthNodes = new Set<number>();
+		const peQueue: number[] = [];
+		for (const f of fixtures) {
+			if (f.kind === "breaker" && !f.exploded) {
+				const peMainIdx = nodeIndexMap.get(`${f.id}:PE_MAIN`);
+				if (peMainIdx !== undefined) {
+					bondedEarthNodes.add(peMainIdx);
+					peQueue.push(peMainIdx);
+				}
+			}
+		}
+		while (peQueue.length > 0) {
+			const cur = peQueue.shift()!;
+			for (const nxt of peAdj.get(cur) ?? []) {
+				if (!bondedEarthNodes.has(nxt)) {
+					bondedEarthNodes.add(nxt);
+					peQueue.push(nxt);
+				}
+			}
+		}
+		const isPeBonded = (nodeKey: string): boolean => {
+			const idx = nodeIndexMap.get(nodeKey);
+			return idx !== undefined && bondedEarthNodes.has(idx);
+		};
+
+		// Evaluate grounded wall outlets
+		const outlets: Record<string, CircuitSolverTypes.OutletRuntimeState> = {};
+		for (const f of fixtures) {
+			if (f.kind !== "outlet") {
+				continue;
+			}
+			const vL = nodeVoltages[`${f.id}:L`] ?? 0;
+			const vN = nodeVoltages[`${f.id}:N`] ?? 0;
+			const vPE = nodeVoltages[`${f.id}:PE`] ?? 0;
+			const diffV = Math.abs(vL - vN);
+			const energized = !f.exploded && diffV >= 180;
+			const chassisVoltageV = Math.abs(vPE);
+			const peProperlyGrounded = !f.exploded && isPeBonded(`${f.id}:PE`) && chassisVoltageV < 15;
+			const shockHazard = chassisVoltageV > 45;
+			const exposedLiveHazard = f.coverRemoved && Math.max(Math.abs(vL), Math.abs(vN), chassisVoltageV) > 45;
+
+			if (shockHazard) {
+				hazards.push({
+					kind: "shock_hazard",
+					fixtureId: f.id,
+					message: `Live voltage (${chassisVoltageV.toFixed(0)} V) on ${f.room} outlet earth clip!`,
+					severity: "critical",
+				});
+			}
+
+			outlets[f.id] = {
+				fixtureId: f.id,
+				terminalVoltageDiffV: Number(diffV.toFixed(1)),
+				energized,
+				peProperlyGrounded,
+				chassisVoltageV: Number(chassisVoltageV.toFixed(1)),
+				shockHazard,
+				exposedLiveHazard,
+			};
+		}
+
+		// Evaluate heavy appliances (radiators & boilers)
+		const appliances: Record<string, CircuitSolverTypes.ApplianceRuntimeState> = {};
+		for (const f of fixtures) {
+			if (f.kind !== "appliance") {
+				continue;
+			}
+			const appDef = ElectricalCatalog.APPLIANCES[f.subType as ElectricalCatalogTypes.ApplianceTypeId];
+			const vL = nodeVoltages[`${f.id}:L`] ?? 0;
+			const vN = nodeVoltages[`${f.id}:N`] ?? 0;
+			const vPE = nodeVoltages[`${f.id}:PE`] ?? 0;
+			const diffV = Math.abs(vL - vN);
+
+			let currentA = 0;
+			let powerW = 0;
+			let heatingActive = false;
+
+			if (!f.exploded && f.leftRockerOn && appDef && appDef.watts > 0) {
+				const rLoad = (MAINS_VOLTAGE_RMS * MAINS_VOLTAGE_RMS) / appDef.watts;
+				currentA = diffV / rLoad;
+				powerW = diffV * currentA;
+				totalLoadWatts += powerW;
+				if (diffV >= 150) {
+					heatingActive = true;
+				}
+			}
+
+			const chassisVoltageV = appDef?.isConductiveChassis ? Math.abs(vPE) : 0;
+			const peProperlyGrounded = !f.exploded && isPeBonded(`${f.id}:PE`) && Math.abs(vPE) < 15;
+			const shockHazard = appDef?.isConductiveChassis ? chassisVoltageV > 45 : false;
+			const exposedLiveHazard = f.coverRemoved && Math.max(Math.abs(vL), Math.abs(vN), Math.abs(vPE)) > 45;
+
+			if (shockHazard) {
+				hazards.push({
+					kind: "shock_hazard",
+					fixtureId: f.id,
+					message: `Live voltage (${chassisVoltageV.toFixed(0)} V) on ${appDef?.name ?? "appliance"} housing!`,
+					severity: "critical",
+				});
+			}
+
+			appliances[f.id] = {
+				fixtureId: f.id,
+				terminalVoltageDiffV: Number(diffV.toFixed(1)),
+				currentA: Number(currentA.toFixed(2)),
+				powerW: Number(powerW.toFixed(1)),
+				heatingActive,
+				peProperlyGrounded,
+				chassisVoltageV: Number(chassisVoltageV.toFixed(1)),
+				shockHazard,
+				exposedLiveHazard,
+			};
+		}
+
 		return {
 			breakerTripped: shortCircuitDetected || !mainsBreakerOn,
 			totalLoadWatts: Number(totalLoadWatts.toFixed(1)),
@@ -470,6 +656,8 @@ export const CircuitSolver = {
 			nodeVoltages,
 			lamps,
 			switches,
+			outlets,
+			appliances,
 			hazards,
 			shortCircuitDetected,
 		};
@@ -514,6 +702,149 @@ export const CircuitSolver = {
 				};
 			}
 
+			if (task.requiredOutletTypes || task.requiredOutletCount) {
+				const roomOutlets = fixtures.filter(
+					(f) => f.kind === "outlet" && f.room === task.room && !f.exploded,
+				);
+				const matchingOutlets = roomOutlets.filter(
+					(o) =>
+						!task.requiredOutletTypes ||
+						task.requiredOutletTypes.includes(o.subType as ElectricalCatalogTypes.OutletTypeId),
+				);
+				const reqOutCount = task.requiredOutletCount ?? 1;
+				if (matchingOutlets.length < reqOutCount) {
+					return {
+						taskId: task.id,
+						completed: false,
+						reason: `Mount ${reqOutCount} wall outlet(s) in the ${task.room}.`,
+					};
+				}
+				if (task.requireClosedCover && matchingOutlets.some((o) => o.coverRemoved)) {
+					return {
+						taskId: task.id,
+						completed: false,
+						reason: `Screw the outlet faceplate back on in the ${task.room}.`,
+					};
+				}
+				const sim = CircuitSolver.solve(cloneFixtures(fixtures), cloneCables(cables), true);
+				if (sim.shortCircuitDetected || sim.hazards.some((h) => h.severity === "critical")) {
+					return {
+						taskId: task.id,
+						completed: false,
+						reason: sim.hazards[0]?.message ?? `Fault detected on ${task.room} outlet circuit.`,
+					};
+				}
+				for (const o of matchingOutlets.slice(0, reqOutCount)) {
+					const st = sim.outlets[o.id];
+					if (!st?.energized) {
+						return {
+							taskId: task.id,
+							completed: false,
+							reason: `Wire 230V L and N to the ${task.room} outlet.`,
+						};
+					}
+					if (task.requireGroundedOutlet && !st.peProperlyGrounded) {
+						return {
+							taskId: task.id,
+							completed: false,
+							reason: `Bond PE earth from Main Breaker PE_MAIN to the ${task.room} outlet.`,
+						};
+					}
+				}
+				return {
+					taskId: task.id,
+					completed: true,
+					reason: `${task.title} wired & grounded cleanly.`,
+				};
+			}
+
+			if (task.requiredApplianceTypes || task.requiredApplianceCount) {
+				const roomApps = fixtures.filter(
+					(f) => f.kind === "appliance" && f.room === task.room && !f.exploded,
+				);
+				const matchingApps = roomApps.filter(
+					(a) =>
+						!task.requiredApplianceTypes ||
+						task.requiredApplianceTypes.includes(a.subType as ElectricalCatalogTypes.ApplianceTypeId),
+				);
+				const reqAppCount = task.requiredApplianceCount ?? 1;
+				if (matchingApps.length < reqAppCount) {
+					return {
+						taskId: task.id,
+						completed: false,
+						reason: `Mount required heating appliance (${task.requiredApplianceTypes?.join(" or ") ?? "radiator/boiler"}) in the ${task.room}.`,
+					};
+				}
+				if (task.requireClosedCover && matchingApps.some((a) => a.coverRemoved)) {
+					return {
+						taskId: task.id,
+						completed: false,
+						reason: `Screw the junction cover back on the ${task.room} appliance.`,
+					};
+				}
+				if (task.requireActiveAppliance && matchingApps.some((a) => !a.leftRockerOn)) {
+					return {
+						taskId: task.id,
+						completed: false,
+						reason: `Switch ON the ${task.room} appliance (Hand LMB) to test heating load.`,
+					};
+				}
+
+				const simFixtures = cloneFixtures(fixtures);
+				if (!task.requireActiveAppliance) {
+					for (const sf of simFixtures) {
+						if (matchingApps.some((m) => m.id === sf.id)) {
+							sf.leftRockerOn = true;
+						}
+					}
+				}
+				const sim = CircuitSolver.solve(simFixtures, cloneCables(cables), true);
+				if (sim.shortCircuitDetected) {
+					return {
+						taskId: task.id,
+						completed: false,
+						reason: `Short circuit detected on ${task.room} heating circuit!`,
+					};
+				}
+				const meltHazard = sim.hazards.find((h) => h.kind === "wire_melt");
+				if (meltHazard) {
+					return {
+						taskId: task.id,
+						completed: false,
+						reason: `${meltHazard.message} Upgrade to thicker copper cable!`,
+					};
+				}
+				for (const a of matchingApps.slice(0, reqAppCount)) {
+					const st = sim.appliances[a.id];
+					if (st?.shockHazard) {
+						return {
+							taskId: task.id,
+							completed: false,
+							reason: `Shock hazard on ${task.room} appliance chassis!`,
+						};
+					}
+					if (!st?.peProperlyGrounded) {
+						return {
+							taskId: task.id,
+							completed: false,
+							reason: `Bond PE earth to Main Breaker PE_MAIN on the ${task.room} appliance.`,
+						};
+					}
+					if (!st?.heatingActive) {
+						return {
+							taskId: task.id,
+							completed: false,
+							reason: `Wire 230V L & N power to the ${task.room} appliance.`,
+						};
+					}
+				}
+				return {
+					taskId: task.id,
+					completed: true,
+					reason: `${task.title} heating safely at 230V AC.`,
+				};
+			}
+
 			const roomSwitches = fixtures.filter(
 				(f) => f.kind === "switch" && f.room === task.room && !f.exploded,
 			);
@@ -534,18 +865,24 @@ export const CircuitSolver = {
 					reason: `Requires ${task.requiredLampTypes?.join(" or ")} in ${task.room}.`,
 				};
 			}
-			if (!matchingLamp.installedBulb || matchingLamp.installedBulb.burnedOut) {
-				return { taskId: task.id, completed: false, reason: `Install a working bulb in the ${task.room} lamp.` };
-			}
-			if (
-				task.requiredBulbCategory &&
-				!task.requiredBulbCategory.includes(matchingLamp.installedBulb.bulbType)
-			) {
-				return {
-					taskId: task.id,
-					completed: false,
-					reason: `Wrong bulb type in ${task.room} lamp.`,
-				};
+			const lampGeo = ElectricalCatalog.getGeometryForFixture(matchingLamp);
+			const hasStandaloneEmitter = PartSubpartUtils.collectLightSources(lampGeo).some(
+				(s) => !s.useInstalledBulb,
+			);
+			if (!hasStandaloneEmitter) {
+				if (!matchingLamp.installedBulb || matchingLamp.installedBulb.burnedOut) {
+					return { taskId: task.id, completed: false, reason: `Install a working bulb in the ${task.room} lamp.` };
+				}
+				if (
+					task.requiredBulbCategory &&
+					!task.requiredBulbCategory.includes(matchingLamp.installedBulb.bulbType)
+				) {
+					return {
+						taskId: task.id,
+						completed: false,
+						reason: `Wrong bulb type in ${task.room} lamp.`,
+					};
+				}
 			}
 
 			const matchingSwitches = roomSwitches.filter(

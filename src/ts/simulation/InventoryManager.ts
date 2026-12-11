@@ -1,8 +1,98 @@
 import { ElectricalCatalog } from "./ElectricalCatalog";
 import { ElectricalCatalogTypes } from "./ElectricalCatalogTypes";
+import { MissionCatalogTypes } from "./MissionCatalogTypes";
+
+import { MissionCatalog } from "./MissionCatalog";
 
 export const InventoryManager = {
-	createStarterInventory(): ElectricalCatalogTypes.InventoryItem[] {
+	createStarterInventory(
+		missionIdOrDef: MissionCatalogTypes.MissionId | MissionCatalogTypes.MissionDefinition = "mission0",
+	): ElectricalCatalogTypes.InventoryItem[] {
+		const missionDef =
+			typeof missionIdOrDef === "string"
+				? MissionCatalog.getById(missionIdOrDef)
+				: missionIdOrDef;
+
+		if (missionDef?.starterItems && missionDef.starterItems.length > 0) {
+			const items: ElectricalCatalogTypes.InventoryItem[] = [];
+			missionDef.starterItems.forEach((st, idx) => {
+				let label = st.itemId;
+				if (st.kind === "switch") {
+					label = ElectricalCatalog.SWITCHES[st.itemId]?.name ?? st.itemId;
+				} else if (st.kind === "lamp_base") {
+					label = ElectricalCatalog.LAMP_BASES[st.itemId]?.name ?? st.itemId;
+				} else if (st.kind === "outlet") {
+					label = ElectricalCatalog.OUTLETS[st.itemId]?.name ?? st.itemId;
+				} else if (st.kind === "appliance") {
+					label = ElectricalCatalog.APPLIANCES[st.itemId]?.name ?? st.itemId;
+				} else if (st.kind === "bulb") {
+					label = ElectricalCatalog.BULBS[st.itemId]?.name ?? st.itemId;
+				}
+				items.push({
+					uid: `inv_custom_${idx}_${st.itemId}`,
+					kind: st.kind,
+					itemId: st.itemId,
+					label,
+					quantity: st.quantity,
+					wear: 0,
+				});
+			});
+			const cableMm2 = missionDef.cableCrossSectionMm2 ?? 2.5;
+			const cableSpec = ElectricalCatalog.buildCableSpec({
+				coreCount: 3,
+				insulationThicknessMm: cableMm2 >= 2.5 ? 1.2 : 0.8,
+				crossSectionMm2: cableMm2,
+				material: "copper",
+			});
+			items.push({
+				uid: `inv_custom_cable_${cableSpec.id}`,
+				kind: "cable",
+				itemId: cableSpec.id,
+				label: cableSpec.name,
+				quantity: missionDef.cableMeters ?? 20,
+				wear: 0,
+				cableSpec,
+			});
+			return items;
+		}
+
+		const missionId = typeof missionIdOrDef === "string" ? missionIdOrDef : missionIdOrDef.missionId;
+		if (missionId === "mission1") {
+			const heavyCable = ElectricalCatalog.buildCableSpec({
+				coreCount: 3,
+				insulationThicknessMm: 1.2,
+				crossSectionMm2: 2.5,
+				material: "copper",
+			});
+			return [
+				{
+					uid: "inv_outlet_single_starter",
+					kind: "outlet",
+					itemId: "outlet_single",
+					label: ElectricalCatalog.OUTLETS.outlet_single.name,
+					quantity: 1,
+					wear: 0,
+				},
+				{
+					uid: "inv_radiator_starter",
+					kind: "appliance",
+					itemId: "radiator_electric",
+					label: ElectricalCatalog.APPLIANCES.radiator_electric.name,
+					quantity: 1,
+					wear: 0,
+				},
+				{
+					uid: "inv_cable_heavy_starter",
+					kind: "cable",
+					itemId: heavyCable.id,
+					label: heavyCable.name,
+					quantity: 22,
+					wear: 0,
+					cableSpec: heavyCable,
+				},
+			];
+		}
+
 		const standardCable = ElectricalCatalog.buildCableSpec({
 			coreCount: 3,
 			insulationThicknessMm: 0.8,
@@ -124,3 +214,4 @@ export const InventoryManager = {
 		return { items: next, ok: true };
 	},
 };
+

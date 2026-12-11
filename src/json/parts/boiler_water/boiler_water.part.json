@@ -1,0 +1,20 @@
+{
+	"id": "boiler_water",
+	"kind": "appliance",
+	"name": "Hot Water Tank Boiler (3000W)",
+	"codeName": "3kW Immersion Boiler",
+	"description": "Heavy 3000W (~13.0A) basement water boiler with copper piping and steel tank. Needs >=1.5mm² copper wire & PE earth!",
+	"price": 95,
+	"lidName": "Boiler Terminal Hatch",
+	"watts": 3000,
+	"ratedAmps": 16,
+	"isConductiveChassis": true,
+	"hasRockerSwitch": true,
+	"terminals": [
+		{ "id": "L", "label": "L (Element Live)", "roleHint": "live", "uiX": 95, "uiY": 108 },
+		{ "id": "N", "label": "N (Element Neutral)", "roleHint": "neutral", "uiX": 265, "uiY": 108 },
+		{ "id": "PE", "label": "PE (Tank Ground)", "roleHint": "earth", "uiX": 180, "uiY": 182 }
+	],
+	"geometryFile": "boiler_water_geometry.json"
+}
+

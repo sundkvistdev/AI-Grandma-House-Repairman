@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import mission0Data from "../../json/mission0_tasks.json";
+import mission1Data from "../../json/mission1_tasks.json";
 import { ElectricalCatalog } from "./ElectricalCatalog";
 import { ElectricalCatalogTypes } from "./ElectricalCatalogTypes";
 import { CircuitSolver } from "./CircuitSolver";
@@ -9,11 +10,19 @@ import { HouseLayout } from "./HouseLayout";
 import { WireColorConventions } from "./WireColorConventions";
 import { PartCatalogLoader } from "./PartCatalogLoader";
 import { GrandmaPathfinder } from "./GrandmaPathfinder";
+import { SaveGameManager } from "./SaveGameManager";
+import { SaveGameManagerTypes } from "./SaveGameManagerTypes";
+import { CheatCodeEngine } from "./CheatCodeEngine";
+import { MissionCatalog } from "./MissionCatalog";
+import { HouseLoader } from "./HouseLoader";
+import { DeveloperContentStore } from "./DeveloperContentStore";
+import { PartSubpartUtils } from "./PartSubpartUtils";
+import { GraphicsSettings } from "./GraphicsSettings";
 
 function makeFixture(
 	partial: Partial<ElectricalCatalogTypes.PlacedFixture> & {
 		id: string;
-		kind: "breaker" | "switch" | "lamp";
+		kind: "breaker" | "switch" | "lamp" | "outlet" | "appliance";
 		subType: string;
 	},
 ): ElectricalCatalogTypes.PlacedFixture {
@@ -38,12 +47,13 @@ function makeCable(
 	connections: Record<string, string>,
 	lengthMeters = 5,
 	crossSectionMm2 = 1.5,
+	material: ElectricalCatalogTypes.ConductorMaterialId = "copper",
 ): ElectricalCatalogTypes.PlacedCable {
 	const spec = ElectricalCatalog.buildCableSpec({
 		coreCount: 3,
 		insulationThicknessMm: 0.8,
 		crossSectionMm2,
-		material: "copper",
+		material,
 	});
 	const r = ElectricalCatalog.computeCoreResistanceOhm(spec, lengthMeters);
 	return {
@@ -318,6 +328,8 @@ test("directory-based JSON part library & wire color conventions load properly",
 	assert.ok(lib.breakerMeta !== null);
 	assert.equal(Object.keys(lib.switches).length, 4);
 	assert.equal(Object.keys(lib.lampBases).length, 6);
+	assert.equal(Object.keys(lib.outlets).length, 2);
+	assert.equal(Object.keys(lib.appliances).length, 2);
 	assert.equal(Object.keys(lib.bulbs).length, 5);
 	assert.equal(lib.partPathsScanned.every((p) => p.endsWith(".part.json")), true);
 
@@ -353,4 +365,394 @@ test("Grandma multi-floor A* pathfinder routes cleanly without phasing through w
 	}
 	assert.ok(prev.y >= 2.8, "Grandma tour ends upstairs in bedroom");
 });
+
+test("grounded outlets verify true PE earth continuity and mission1 evaluates outlet, radiator, and boiler", () => {
+	const tasks = mission1Data.tasks as ElectricalCatalogTypes.MissionTaskDefinition[];
+	const brk = makeFixture({ id: "brk", kind: "breaker", subType: "main", room: "vestibule", leftRockerOn: true });
+	const kitchenOut = makeFixture({ id: "out_k", kind: "outlet", subType: "outlet_single", room: "kitchen" });
+	const bedRad = makeFixture({
+		id: "rad_b",
+		kind: "appliance",
+		subType: "radiator_electric",
+		room: "bedroom",
+		leftRockerOn: true,
+	});
+	const baseBoiler = makeFixture({
+		id: "boil_b",
+		kind: "appliance",
+		subType: "boiler_water",
+		room: "basement",
+		leftRockerOn: true,
+	});
+
+	// Wire outlet with L & N only (missing PE_MAIN -> PE bond)
+	const cOutUnbonded = makeCable(
+		"c_out",
+		"brk",
+		"out_k",
+		{
+			"brk:0": "L_MAIN",
+			"out_k:0": "L",
+			"brk:1": "N_MAIN",
+			"out_k:1": "N",
+		},
+		6,
+		2.5,
+	);
+	const simNoPe = CircuitSolver.solve([brk, kitchenOut], [cOutUnbonded], true);
+	assert.equal(simNoPe.outlets.out_k.energized, true);
+	assert.equal(simNoPe.outlets.out_k.peProperlyGrounded, false);
+
+	// Undersized 0.5mm² alloy cable on 3000W boiler (~13A) must trigger wire_melt hazard
+	const cBoilerThin = makeCable(
+		"c_boil_thin",
+		"brk",
+		"boil_b",
+		{
+			"brk:0": "L_MAIN",
+			"boil_b:0": "L",
+			"brk:1": "N_MAIN",
+			"boil_b:1": "N",
+			"brk:2": "PE_MAIN",
+			"boil_b:2": "PE",
+		},
+		8,
+		0.5,
+		"tinned_alloy",
+	);
+	const simThin = CircuitSolver.solve([brk, baseBoiler], [cBoilerThin], true);
+	assert.equal(simThin.appliances.boil_b.heatingActive, true);
+	assert.ok(simThin.hazards.some((h) => h.kind === "wire_melt"));
+
+	// Proper 2.5mm² copper cables with PE_MAIN earth bonding for all three Mission 1 circuits
+	const cOut = makeCable(
+		"c_out_ok",
+		"brk",
+		"out_k",
+		{
+			"brk:0": "L_MAIN",
+			"out_k:0": "L",
+			"brk:1": "N_MAIN",
+			"out_k:1": "N",
+			"brk:2": "PE_MAIN",
+			"out_k:2": "PE",
+		},
+		6,
+		2.5,
+	);
+	const cRad = makeCable(
+		"c_rad_ok",
+		"brk",
+		"rad_b",
+		{
+			"brk:0": "L_MAIN",
+			"rad_b:0": "L",
+			"brk:1": "N_MAIN",
+			"rad_b:1": "N",
+			"brk:2": "PE_MAIN",
+			"rad_b:2": "PE",
+		},
+		10,
+		2.5,
+	);
+	const cBoil = makeCable(
+		"c_boil_ok",
+		"brk",
+		"boil_b",
+		{
+			"brk:0": "L_MAIN",
+			"boil_b:0": "L",
+			"brk:1": "N_MAIN",
+			"boil_b:1": "N",
+			"brk:2": "PE_MAIN",
+			"boil_b:2": "PE",
+		},
+		8,
+		2.5,
+	);
+
+	const fullSim = CircuitSolver.solve([brk, kitchenOut, bedRad, baseBoiler], [cOut, cRad, cBoil], true);
+	assert.equal(fullSim.outlets.out_k.peProperlyGrounded, true);
+	assert.ok(fullSim.appliances.rad_b.powerW > 1800 && fullSim.appliances.rad_b.heatingActive);
+	assert.ok(fullSim.appliances.boil_b.powerW > 2700 && fullSim.appliances.boil_b.heatingActive);
+	assert.equal(fullSim.hazards.length, 0);
+
+	const statuses = CircuitSolver.evaluateMissionTasks(
+		tasks,
+		[brk, kitchenOut, bedRad, baseBoiler],
+		[cOut, cRad, cBoil],
+		true,
+	);
+	assert.equal(statuses.every((s) => s.completed), true);
+});
+
+test("SaveGameManager round-trips multi-slot saves using injected storage adapter", () => {
+	const map = new Map<string, string>();
+	const storage: SaveGameManagerTypes.StorageAdapter = {
+		getItem: (k) => map.get(k) ?? null,
+		setItem: (k, v) => map.set(k, v),
+		removeItem: (k) => map.delete(k),
+	};
+
+	const brk = makeFixture({ id: "brk", kind: "breaker", subType: "main" });
+	const saved = SaveGameManager.saveToSlot(
+		"slot1",
+		{
+			label: "Bedroom Progress",
+			missionId: "mission1",
+			cash: 550,
+			elapsedSec: 94,
+			tool: "hammer",
+			selectedInventoryUid: null,
+			timeOfDay: "night",
+			headlampOn: true,
+			godMode: false,
+			grandmaPassed: false,
+			inventory: [],
+			fixtures: [brk],
+			cables: [],
+			playerPose: {
+				position: { x: -1.8, y: 3.0, z: -1.6 },
+				yaw: 3.14,
+				pitch: -0.1,
+				room: "bedroom",
+			},
+		},
+		storage,
+	);
+	assert.ok(saved !== null);
+
+	const loaded = SaveGameManager.loadFromSlot("slot1", storage);
+	assert.ok(loaded !== null);
+	assert.equal(loaded.missionId, "mission1");
+	assert.equal(loaded.cash, 550);
+	assert.equal(loaded.playerPose.room, "bedroom");
+
+	const slots = SaveGameManager.listSlots(storage);
+	assert.equal(slots.length, 4);
+	assert.equal(slots.find((s) => s.slotId === "slot1")?.save?.label, "Bedroom Progress");
+	assert.equal(slots.find((s) => s.slotId === "slot2")?.save, null);
+
+	SaveGameManager.deleteSlot("slot1", storage);
+	assert.equal(SaveGameManager.loadFromSlot("slot1", storage), null);
+});
+
+test("CheatCodeEngine executes cash, part spawning, godmode, teleport, cover repair, and invalid codes", () => {
+	const brk = makeFixture({ id: "brk", kind: "breaker", subType: "main", coverRemoved: true, leftRockerOn: false });
+	const baseCtx = {
+		cash: 100,
+		godMode: false,
+		timeOfDay: "night" as const,
+		inventory: [],
+		fixtures: [brk],
+		cables: [],
+	};
+
+	const cashRes = CheatCodeEngine.execute("MOTHERLODE", baseCtx);
+	assert.equal(cashRes.ok, true);
+	assert.equal(cashRes.cashDelta, 1000);
+
+	const giveAll = CheatCodeEngine.execute("GIVEALL", baseCtx, (p) => `${p}_1`);
+	assert.equal(giveAll.ok, true);
+	assert.ok(giveAll.nextInventory?.some((i) => i.itemId === "outlet_single"));
+	assert.ok(giveAll.nextInventory?.some((i) => i.itemId === "radiator_electric"));
+	assert.ok(giveAll.nextInventory?.some((i) => i.itemId === "boiler_water"));
+
+	const godRes = CheatCodeEngine.execute("godmode", baseCtx);
+	assert.equal(godRes.ok, true);
+	assert.equal(godRes.nextGodMode, true);
+
+	const tpRes = CheatCodeEngine.execute("TP basement", baseCtx);
+	assert.equal(tpRes.ok, true);
+	assert.equal(tpRes.teleport?.room, "basement");
+	assert.equal(tpRes.teleport?.position.y, -3.0);
+
+	const fixRes = CheatCodeEngine.execute("FIXCOVERS", baseCtx);
+	assert.equal(fixRes.ok, true);
+	assert.equal(fixRes.nextFixtures?.[0].coverRemoved, false);
+
+	const repairRes = CheatCodeEngine.execute("REPAIRALL", baseCtx);
+	assert.equal(repairRes.ok, true);
+	assert.equal(repairRes.nextFixtures?.[0].leftRockerOn, true);
+
+	const badRes = CheatCodeEngine.execute("NOTAREALCODE", baseCtx);
+	assert.equal(badRes.ok, false);
+});
+
+test("Update 3.0 modular *list.json manifests, custom parts/houses/missions, and catalog reload work end-to-end", () => {
+	const missions = MissionCatalog.getAll();
+	assert.ok(missions.some((m) => m.missionId === "mission0"));
+	assert.ok(missions.some((m) => m.missionId === "mission1"));
+
+	const houses = HouseLoader.listHouseIds();
+	assert.ok(houses.includes("house0"));
+
+	DeveloperContentStore.clearAllCustomContent();
+	DeveloperContentStore.saveCustomPart(
+		{
+			id: "led_integrated_spot",
+			kind: "lamp_base",
+			name: "Integrated 18W LED Spot",
+			description: "Built-in directional LED lamp without screw-in bulb.",
+			price: 38,
+			lidName: "LED Trim Ring",
+			isConductiveChassis: false,
+			terminals: [
+				{ id: "L", label: "L (Switched)", roleHint: "live", uiX: 110, uiY: 110 },
+				{ id: "N", label: "N (Neutral)", roleHint: "neutral", uiX: 250, uiY: 110 },
+			],
+			geometryFile: "led_integrated_spot_geometry.json",
+		},
+		{
+			hitboxSize: [0.22, 0.22, 0.16],
+			terminalPostMode: "ring",
+			elements: [{ role: "base", shape: "cylinder", material: "steelBrushed", pos: [0, 0, 0.02] }],
+			subparts: [
+				{
+					type: "subpart",
+					template: "light_source",
+					pos: [0, 0, 0.08],
+					signalBindingIn: "voltage",
+					templateArgs: {
+						lightType: "spot",
+						watts: 18,
+						ratedVoltage: 230,
+						dimThresholdV: 85,
+						useInstalledBulb: false,
+						flareEnabled: true,
+					},
+				},
+			],
+		},
+	);
+
+	ElectricalCatalog.reloadRegistry();
+	assert.ok(ElectricalCatalog.LAMP_BASES.led_integrated_spot !== undefined);
+
+	// Integrated LED spot emits light & passes task without requiring removable screw-in bulb!
+	const brk = makeFixture({ id: "brk", kind: "breaker", subType: "main", room: "vestibule", leftRockerOn: true });
+	const sw = makeFixture({ id: "sw1", kind: "switch", subType: "type1", room: "lobby", leftRockerOn: true });
+	const spot = makeFixture({ id: "spot1", kind: "lamp", subType: "led_integrated_spot", room: "lobby" });
+	const c1 = makeCable("c1", "brk", "sw1", { "brk:0": "L_MAIN", "sw1:0": "L_IN" });
+	const c2 = makeCable("c2", "sw1", "spot1", { "sw1:0": "L_OUT", "spot1:0": "L" });
+	const c3 = makeCable("c3", "brk", "spot1", { "brk:1": "N_MAIN", "spot1:1": "N" });
+
+	const sim = CircuitSolver.solve([brk, sw, spot], [c1, c2, c3], true);
+	assert.equal(sim.lamps.spot1.lit, true);
+	assert.ok(sim.lamps.spot1.powerW > 16 && sim.lamps.spot1.powerW < 20);
+	assert.ok(PartSubpartUtils.computeSignalDimFactor(230, 230, 85) === 1);
+	assert.ok(PartSubpartUtils.computeSignalDimFactor(60, 230, 85) === 0);
+	assert.ok(PartSubpartUtils.computeSignalDimFactor(150, 230, 85) > 0.3);
+
+	const taskStatuses = CircuitSolver.evaluateMissionTasks(
+		[
+			{
+				id: "t_led",
+				room: "lobby",
+				title: "Integrated LED Test",
+				description: "Test integrated spot",
+				requiredLampTypes: ["led_integrated_spot"],
+			},
+		],
+		[brk, sw, spot],
+		[c1, c2, c3],
+		false,
+	);
+	assert.equal(taskStatuses[0].completed, true);
+
+	DeveloperContentStore.clearAllCustomContent();
+	ElectricalCatalog.reloadRegistry();
+});
+
+test("Update 3.0 oriented colliders, placed appliance colliders, and editable NavMesh A* work accurately", () => {
+	const baseHouse = HouseLayout.getHouseBundle();
+	const customHouse = structuredClone(baseHouse);
+	customHouse.meta.id = "test_col_house";
+	customHouse.geometry.colliders.push({
+		id: "rot_table",
+		minX: -0.8,
+		maxX: 0.8,
+		minY: 0,
+		maxY: 1.2,
+		minZ: -0.25,
+		maxZ: 0.25,
+		rotY: Math.PI / 4,
+		enabled: true,
+	});
+	HouseLayout.setActiveHouse("test_col_house", customHouse);
+
+	// Oriented collider around origin blocks player walking through center
+	const pushed = HouseLayout.resolvePlayerMovement(
+		{ x: 0, y: 0, z: 1.0 },
+		{ x: 0, y: 0, z: 0 },
+		false,
+	);
+	assert.ok(Math.hypot(pushed.x, pushed.z) > 0.25);
+
+	// Disabled collider should not block
+	customHouse.geometry.colliders[customHouse.geometry.colliders.length - 1].enabled = false;
+	HouseLayout.setActiveHouse("test_col_house", customHouse);
+	const passThrough = HouseLayout.resolvePlayerMovement(
+		{ x: 0, y: 0, z: 1.0 },
+		{ x: 0, y: 0, z: 0 },
+		false,
+	);
+	assert.ok(Math.abs(passThrough.z) < 0.05);
+
+	// Placed appliance dynamic collider generation
+	const boiler = makeFixture({
+		id: "boil_dyn",
+		kind: "appliance",
+		subType: "boiler_water",
+		position: { x: 1.5, y: 0.9, z: 1.5 },
+		normal: { x: 0, y: 0, z: -1 },
+	});
+	const dynCols = HouseLayout.buildPlacedFixtureColliders([boiler]);
+	assert.equal(dynCols.length, 1);
+
+	// Rebuild colliders & generate NavMesh on house0
+	HouseLayout.setActiveHouse("house0");
+	const house0 = HouseLayout.getHouseBundle();
+	const autoCols = HouseLayout.rebuildCollidersFromGeometry(house0.geometry);
+	assert.ok(autoCols.length > 10);
+
+	const generatedNav = GrandmaPathfinder.generateNavMeshFromBundle(house0);
+	assert.ok(generatedNav.nodes.length > 20);
+	assert.ok(generatedNav.edges.length > 20);
+
+	// Test explicit custom NavMesh graph A* traversal
+	const explicitHouse = structuredClone(house0);
+	explicitHouse.meta.navMesh = {
+		nodes: [
+			{ id: "n0", x: 0, y: 0, z: 6, floorTag: "ground" },
+			{ id: "n1", x: 0, y: 0, z: 3, floorTag: "ground" },
+			{ id: "n2", x: 2, y: 0, z: 3, floorTag: "ground" },
+		],
+		edges: [
+			{ a: "n0", b: "n1" },
+			{ a: "n1", b: "n2" },
+		],
+	};
+	HouseLayout.setActiveHouse("house0", explicitHouse);
+	GrandmaPathfinder.invalidateCache();
+	const navPath = GrandmaPathfinder.findPath({ x: 0, y: 0, z: 6 }, { x: 2, y: 0, z: 3 });
+	assert.ok(navPath.length >= 2);
+	HouseLayout.setActiveHouse("house0");
+	GrandmaPathfinder.invalidateCache();
+});
+
+test("GraphicsSettings presets configure bloom, flares, shadows, and clamp safe bounds", () => {
+	const low = GraphicsSettings.fromPreset("low");
+	assert.equal(low.bloomEnabled, false);
+	assert.equal(low.flaresEnabled, false);
+	assert.equal(low.shadowsEnabled, false);
+
+	const high = GraphicsSettings.fromPreset("high");
+	assert.equal(high.bloomEnabled, true);
+	assert.equal(high.flaresEnabled, true);
+	assert.equal(high.shadowMapSize, 1024);
+	assert.ok(high.bloomStrength > 0 && high.bloomStrength <= 0.35);
+});
+
+
 

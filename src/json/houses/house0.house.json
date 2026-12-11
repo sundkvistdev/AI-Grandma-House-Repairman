@@ -164,6 +164,42 @@
 			"hintSubType": "fixed_gold",
 			"position": { "x": -1.5, "y": 5.93, "z": -2.0 },
 			"normal": { "x": 0, "y": -1, "z": 0 }
+		},
+		{
+			"id": "slot_kitchen_outlet",
+			"room": "kitchen",
+			"kind": "outlet",
+			"label": "Kitchen Grounded Outlet Spot (230V)",
+			"hintSubType": "outlet_single",
+			"position": { "x": -8.41, "y": 1.12, "z": 0.6 },
+			"normal": { "x": 1, "y": 0, "z": 0 }
+		},
+		{
+			"id": "slot_bedroom_outlet",
+			"room": "bedroom",
+			"kind": "outlet",
+			"label": "Bedroom Bedside Outlet Spot (Optional)",
+			"hintSubType": "outlet_double",
+			"position": { "x": -4.41, "y": 3.55, "z": -1.4 },
+			"normal": { "x": 1, "y": 0, "z": 0 }
+		},
+		{
+			"id": "slot_bedroom_radiator",
+			"room": "bedroom",
+			"kind": "appliance",
+			"label": "Bedroom Electric Radiator Mount (2000W)",
+			"hintSubType": "radiator_electric",
+			"position": { "x": -4.41, "y": 3.52, "z": 0.05 },
+			"normal": { "x": 1, "y": 0, "z": 0 }
+		},
+		{
+			"id": "slot_basement_boiler",
+			"room": "basement",
+			"kind": "appliance",
+			"label": "Basement Water Boiler Mount (3000W)",
+			"hintSubType": "boiler_water",
+			"position": { "x": 4.25, "y": -1.78, "z": -4.2 },
+			"normal": { "x": -1, "y": 0, "z": 0 }
 		}
 	],
 	"grandmaWaypoints": [

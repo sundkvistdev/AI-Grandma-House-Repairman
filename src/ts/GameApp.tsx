@@ -1,11 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import mission0Data from "../json/mission0_tasks.json";
 import { ElectricalCatalog } from "./simulation/ElectricalCatalog";
 import { ElectricalCatalogTypes } from "./simulation/ElectricalCatalogTypes";
+import { MissionCatalog } from "./simulation/MissionCatalog";
+import { MissionCatalogTypes } from "./simulation/MissionCatalogTypes";
 import { CircuitSolver } from "./simulation/CircuitSolver";
 import { CircuitSolverTypes } from "./simulation/CircuitSolverTypes";
 import { InventoryManager } from "./simulation/InventoryManager";
 import { HouseLayout } from "./simulation/HouseLayout";
+import { SaveGameManager } from "./simulation/SaveGameManager";
+import { SaveGameManagerTypes } from "./simulation/SaveGameManagerTypes";
+import { CheatCodeEngine } from "./simulation/CheatCodeEngine";
 import { SoundEngine } from "./audio/SoundEngine";
 import { CrosshairTargetInfo, HouseViewport, ViewportExternalState } from "./world/HouseViewport";
 import { TitleOverlay } from "./ui/TitleOverlay";
@@ -14,9 +18,15 @@ import { WiringCadEditor } from "./ui/WiringCadEditor";
 import { SupplyShopModal } from "./ui/SupplyShopModal";
 import { CableTaggerModal } from "./ui/CableTaggerModal";
 import { SettingsModal } from "./ui/SettingsModal";
+import { SaveLoadModal } from "./ui/SaveLoadModal";
+import { CheatConsoleModal } from "./ui/CheatConsoleModal";
+import { DeveloperEditorModal } from "./ui/DeveloperEditorModal";
 import { WireColorConventions } from "./simulation/WireColorConventions";
+import { GraphicsSettings } from "./simulation/GraphicsSettings";
+import { GraphicsSettingsTypes } from "./simulation/GraphicsSettingsTypes";
+import { DeveloperContentStore } from "./simulation/DeveloperContentStore";
+import { GrandmaPathfinder } from "./simulation/GrandmaPathfinder";
 
-const MISSION_TASKS = mission0Data.tasks as ElectricalCatalogTypes.MissionTaskDefinition[];
 const TOOL_ORDER: ElectricalCatalogTypes.ToolMode[] = [
 	"hand",
 	"screwdriver",
@@ -54,20 +64,36 @@ export const GameApp: React.FC = () => {
 	const uidCounterRef = useRef<number>(100);
 	const nextUid = useCallback((prefix = "id") => `${prefix}_${++uidCounterRef.current}`, []);
 
-	const initialAutostart =
-		typeof window !== "undefined" && new URLSearchParams(window.location.search).get("autostart") === "1";
+	const urlParams = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+	const initialAutostart = urlParams?.get("autostart") === "1";
+	const urlMissionParam = urlParams?.get("mission");
+	const initialMissionId: MissionCatalogTypes.MissionId =
+		urlMissionParam && urlMissionParam.length > 0 ? urlMissionParam : "mission0";
+	const initialMission = MissionCatalog.getById(initialMissionId);
+	if (initialMission.houseId && HouseLayout.getActiveHouseId() !== initialMission.houseId) {
+		HouseLayout.setActiveHouse(initialMission.houseId);
+	}
+
+	const [missionId, setMissionId] = useState<MissionCatalogTypes.MissionId>(initialMissionId);
+	const [catalogRevision, setCatalogRevision] = useState<number>(0);
+	const [houseRevision, setHouseRevision] = useState<number>(0);
+	const missionDef = useMemo(() => {
+		void catalogRevision;
+		return MissionCatalog.getById(missionId);
+	}, [missionId, catalogRevision]);
+	const missionTasks = missionDef.tasks;
 
 	const [gameState, setGameState] = useState<"title" | "playing" | "paused" | "gameover">(
 		initialAutostart ? "playing" : "title",
 	);
 	const [room, setRoom] = useState<ElectricalCatalogTypes.RoomId>("vestibule");
-	const [cash, setCash] = useState<number>(mission0Data.startingCash);
+	const [cash, setCash] = useState<number>(initialMission.startingCash);
 	const [tool, setTool] = useState<ElectricalCatalogTypes.ToolMode>("hand");
 	const [inventory, setInventory] = useState<ElectricalCatalogTypes.InventoryItem[]>(() =>
-		InventoryManager.createStarterInventory(),
+		InventoryManager.createStarterInventory(initialMissionId),
 	);
 	const [selectedInventoryUid, setSelectedInventoryUid] = useState<string | null>(
-		"inv_sw_type1_starter",
+		() => InventoryManager.createStarterInventory(initialMissionId)[0]?.uid ?? null,
 	);
 	const [fixtures, setFixtures] = useState<ElectricalCatalogTypes.PlacedFixture[]>(() =>
 		createInitialFixtures(),
@@ -84,8 +110,20 @@ export const GameApp: React.FC = () => {
 	const [taggerTarget, setTaggerTarget] = useState<{ cableId: string | null; fixtureId: string | null } | null>(null);
 	const [shopOpen, setShopOpen] = useState<boolean>(false);
 	const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+	const [saveLoadOpen, setSaveLoadOpen] = useState<boolean>(false);
+	const [devEditorOpen, setDevEditorOpen] = useState<boolean>(false);
+	const [saveNotice, setSaveNotice] = useState<string | null>(null);
+	const [saveSlotsRevision, setSaveSlotsRevision] = useState<number>(0);
+	const [cheatConsoleOpen, setCheatConsoleOpen] = useState<boolean>(false);
+	const [godMode, setGodMode] = useState<boolean>(false);
+	const [cheatHistory, setCheatHistory] = useState<
+		Array<{ id: string; command: string; message: string; ok: boolean }>
+	>([]);
 	const [wireColorConvention, setWireColorConvention] = useState<ElectricalCatalogTypes.WireColorConventionId>(
 		() => WireColorConventions.loadSavedId(),
+	);
+	const [graphicsSettings, setGraphicsSettings] = useState<GraphicsSettingsTypes.GraphicsSettings>(
+		() => GraphicsSettings.load(),
 	);
 	const [altPointerUnlocked, setAltPointerUnlocked] = useState<boolean>(false);
 	const [fadeToBlack, setFadeToBlack] = useState<boolean>(false);
@@ -119,6 +157,11 @@ export const GameApp: React.FC = () => {
 	const transientWarningRef = useRef<{ text: string; expiresAt: number } | null>(null);
 	const fadeTimerRef = useRef<number[]>([]);
 
+	const saveSlots = useMemo(() => {
+		void saveSlotsRevision;
+		return SaveGameManager.listSlots();
+	}, [saveSlotsRevision]);
+
 	const mainsBreakerOn = useMemo(() => {
 		const brk = fixtures.find((f) => f.kind === "breaker");
 		return Boolean(brk?.leftRockerOn && !brk?.exploded);
@@ -130,8 +173,8 @@ export const GameApp: React.FC = () => {
 	);
 
 	const taskStatuses = useMemo(
-		() => CircuitSolver.evaluateMissionTasks(MISSION_TASKS, fixtures, cables, grandmaPassed),
-		[fixtures, cables, grandmaPassed],
+		() => CircuitSolver.evaluateMissionTasks(missionTasks, fixtures, cables, grandmaPassed),
+		[missionTasks, fixtures, cables, grandmaPassed],
 	);
 
 	// Keep document.body.dataset.state mirrored at all times & manage pointer lock
@@ -143,11 +186,24 @@ export const GameApp: React.FC = () => {
 			wiringFixtureId !== null ||
 			taggerTarget !== null ||
 			settingsOpen ||
+			saveLoadOpen ||
+			cheatConsoleOpen ||
+			devEditorOpen ||
 			altPointerUnlocked
 		) {
 			document.exitPointerLock?.();
 		}
-	}, [gameState, shopOpen, wiringFixtureId, taggerTarget, settingsOpen, altPointerUnlocked]);
+	}, [
+		gameState,
+		shopOpen,
+		wiringFixtureId,
+		taggerTarget,
+		settingsOpen,
+		saveLoadOpen,
+		cheatConsoleOpen,
+		devEditorOpen,
+		altPointerUnlocked,
+	]);
 
 	const showWarningToast = useCallback((text: string) => {
 		transientWarningRef.current = { text, expiresAt: performance.now() + 2400 };
@@ -155,7 +211,10 @@ export const GameApp: React.FC = () => {
 	}, []);
 
 	const stateRef = useRef({
+		missionId,
+		missionTasks,
 		gameState,
+		room,
 		tool,
 		timeOfDay,
 		inventory,
@@ -167,13 +226,20 @@ export const GameApp: React.FC = () => {
 		shopOpen,
 		wiringFixtureId,
 		taggerTarget,
+		saveLoadOpen,
+		cheatConsoleOpen,
+		godMode,
 		cutsceneActive,
 		headlampOn,
 		cash,
 		elapsedSec,
+		grandmaPassed,
 	});
 	stateRef.current = {
+		missionId,
+		missionTasks,
 		gameState,
+		room,
 		tool,
 		timeOfDay,
 		inventory,
@@ -185,10 +251,14 @@ export const GameApp: React.FC = () => {
 		shopOpen,
 		wiringFixtureId,
 		taggerTarget,
+		saveLoadOpen,
+		cheatConsoleOpen,
+		godMode,
 		cutsceneActive,
 		headlampOn,
 		cash,
 		elapsedSec,
+		grandmaPassed,
 	};
 
 	const startShift = useCallback(() => {
@@ -200,23 +270,59 @@ export const GameApp: React.FC = () => {
 		window.setTimeout(() => viewportRef.current?.requestPointerLockSafe(), 30);
 	}, []);
 
+	const selectMission = useCallback((nextMissionId: MissionCatalogTypes.MissionId) => {
+		const m = MissionCatalog.getById(nextMissionId);
+		const targetHouseId = m.houseId ?? "house0";
+		if (HouseLayout.getActiveHouseId() !== targetHouseId) {
+			HouseLayout.setActiveHouse(targetHouseId);
+			GrandmaPathfinder.invalidateCache();
+			setHouseRevision((r) => r + 1);
+			viewportRef.current?.reloadHouseBundle();
+			viewportRef.current?.resetPlayerSpawn();
+		}
+		const starter = InventoryManager.createStarterInventory(nextMissionId);
+		setMissionId(nextMissionId);
+		setCash(m.startingCash);
+		setInventory(starter);
+		setSelectedInventoryUid(starter[0]?.uid ?? null);
+		setFixtures(createInitialFixtures());
+		setCables([]);
+		setDraftCable(null);
+		setGrandmaPassed(false);
+		setGrandmaShocked(false);
+		setOutcomeResult(null);
+		setElapsedSec(0);
+	}, []);
+
 	const restartHouse = useCallback(() => {
 		for (const id of fadeTimerRef.current) {
 			window.clearTimeout(id);
 		}
 		fadeTimerRef.current = [];
+		const activeMission = MissionCatalog.getById(stateRef.current.missionId);
+		const targetHouseId = activeMission.houseId ?? "house0";
+		if (HouseLayout.getActiveHouseId() !== targetHouseId) {
+			HouseLayout.setActiveHouse(targetHouseId);
+			GrandmaPathfinder.invalidateCache();
+			setHouseRevision((r) => r + 1);
+			viewportRef.current?.reloadHouseBundle();
+		}
+		const starter = InventoryManager.createStarterInventory(activeMission.missionId);
 		setFadeToBlack(false);
 		setFixtures(createInitialFixtures());
 		setCables([]);
 		setDraftCable(null);
-		setInventory(InventoryManager.createStarterInventory());
-		setSelectedInventoryUid("inv_sw_type1_starter");
-		setCash(mission0Data.startingCash);
+		setInventory(starter);
+		setSelectedInventoryUid(starter[0]?.uid ?? null);
+		setCash(activeMission.startingCash);
 		setTool("hand");
 		setWiringFixtureId(null);
 		setTaggerTarget(null);
 		setShopOpen(false);
 		setSettingsOpen(false);
+		setSaveLoadOpen(false);
+		setCheatConsoleOpen(false);
+		setDevEditorOpen(false);
 		setCutsceneActive(false);
 		setGrandmaShocked(false);
 		setGrandmaPassed(false);
@@ -227,6 +333,107 @@ export const GameApp: React.FC = () => {
 		setGameState("playing");
 		window.setTimeout(() => viewportRef.current?.requestPointerLockSafe(), 30);
 	}, []);
+
+	const saveToSlot = useCallback(
+		(slotId: SaveGameManagerTypes.SaveSlotId, silent = false) => {
+			const s = stateRef.current;
+			const cam = viewportRef.current?.getCameraState() ?? {
+				position: HouseLayout.getHouseBundle().meta.playerSpawn,
+				yaw: 0,
+				pitch: -0.05,
+			};
+			const activeMission = MissionCatalog.getById(s.missionId);
+			const saved = SaveGameManager.saveToSlot(slotId, {
+				label: activeMission.title,
+				missionId: s.missionId,
+				cash: s.cash,
+				elapsedSec: s.elapsedSec,
+				tool: s.tool,
+				timeOfDay: s.timeOfDay,
+				headlampOn: s.headlampOn,
+				godMode: s.godMode,
+				inventory: s.inventory,
+				selectedInventoryUid: s.selectedInventoryUid,
+				fixtures: s.fixtures,
+				cables: s.cables,
+				playerPose: {
+					position: cam.position,
+					yaw: cam.yaw,
+					pitch: cam.pitch,
+					room: s.room,
+				},
+				grandmaPassed: s.grandmaPassed,
+			});
+			setSaveSlotsRevision((r) => r + 1);
+			if (saved) {
+				const slotTitle = SaveGameManager.SLOT_DEFS.find((d) => d.slotId === slotId)?.defaultName ?? slotId;
+				setSaveNotice(`Saved shift to ${slotTitle}.`);
+				if (!silent) {
+					showWarningToast(`Saved to ${slotTitle}!`);
+				}
+			}
+		},
+		[showWarningToast],
+	);
+
+	const loadFromSlot = useCallback(
+		(slotId: SaveGameManagerTypes.SaveSlotId) => {
+			const save = SaveGameManager.loadFromSlot(slotId);
+			if (!save) {
+				showWarningToast("Selected save slot is empty.");
+				return;
+			}
+			for (const id of fadeTimerRef.current) {
+				window.clearTimeout(id);
+			}
+			fadeTimerRef.current = [];
+			const loadedMission = MissionCatalog.getById(save.missionId);
+			const targetHouseId = loadedMission.houseId ?? "house0";
+			if (HouseLayout.getActiveHouseId() !== targetHouseId) {
+				HouseLayout.setActiveHouse(targetHouseId);
+				GrandmaPathfinder.invalidateCache();
+				setHouseRevision((r) => r + 1);
+				viewportRef.current?.reloadHouseBundle();
+			}
+			setFadeToBlack(false);
+			setMissionId(save.missionId);
+			setCash(save.cash);
+			setElapsedSec(save.elapsedSec);
+			setTool(save.tool);
+			setTimeOfDay(save.timeOfDay);
+			setHeadlampOn(save.headlampOn);
+			setGodMode(save.godMode);
+			setInventory(save.inventory);
+			setSelectedInventoryUid(save.selectedInventoryUid);
+			setFixtures(save.fixtures);
+			setCables(save.cables);
+			setDraftCable(null);
+			setGrandmaPassed(save.grandmaPassed);
+			setGrandmaShocked(false);
+			setCutsceneActive(false);
+			setOutcomeResult(null);
+			setShopOpen(false);
+			setWiringFixtureId(null);
+			setTaggerTarget(null);
+			setSettingsOpen(false);
+			setCheatConsoleOpen(false);
+			setDevEditorOpen(false);
+			setSaveLoadOpen(false);
+			setSaveNotice(null);
+			viewportRef.current?.setCameraState(
+				save.playerPose.position,
+				save.playerPose.yaw,
+				save.playerPose.pitch,
+			);
+			setRoom(save.playerPose.room);
+			document.body.dataset.state = "playing";
+			setGameState("playing");
+			soundRef.current?.playSuccessChime();
+			showWarningToast(`Loaded ${slotId}.`);
+			window.setTimeout(() => viewportRef.current?.requestPointerLockSafe(), 30);
+		},
+		[showWarningToast],
+	);
 
 	const finalizeGrandmaInspection = useCallback(
 		(forcedFailure?: { reason: string; shocked?: boolean }) => {
@@ -239,7 +446,7 @@ export const GameApp: React.FC = () => {
 					soundRef.current?.playElectricShock();
 				}
 				const statuses = CircuitSolver.evaluateMissionTasks(
-					MISSION_TASKS,
+					s.missionTasks,
 					s.fixtures,
 					s.cables,
 					false,
@@ -248,7 +455,7 @@ export const GameApp: React.FC = () => {
 					victory: false,
 					reason: forcedFailure.reason,
 					completedCount: statuses.filter((t) => t.completed).length,
-					totalCount: MISSION_TASKS.length,
+					totalCount: s.missionTasks.length,
 					elapsedSec: s.elapsedSec,
 					cashRemaining: s.cash,
 				});
@@ -258,7 +465,7 @@ export const GameApp: React.FC = () => {
 
 			// Evaluate all non-Grandma tasks thoroughly
 			const preStatuses = CircuitSolver.evaluateMissionTasks(
-				MISSION_TASKS,
+				s.missionTasks,
 				s.fixtures,
 				s.cables,
 				false,
@@ -274,7 +481,7 @@ export const GameApp: React.FC = () => {
 					victory: false,
 					reason: crit.message,
 					completedCount: wiringTasks.filter((t) => t.completed).length,
-					totalCount: MISSION_TASKS.length,
+					totalCount: s.missionTasks.length,
 					elapsedSec: s.elapsedSec,
 					cashRemaining: s.cash,
 				});
@@ -287,7 +494,7 @@ export const GameApp: React.FC = () => {
 					victory: false,
 					reason: `Grandma stumbled in the dark! ${firstFailure.reason}`,
 					completedCount: wiringTasks.filter((t) => t.completed).length,
-					totalCount: MISSION_TASKS.length,
+					totalCount: s.missionTasks.length,
 					elapsedSec: s.elapsedSec,
 					cashRemaining: s.cash,
 				});
@@ -299,9 +506,12 @@ export const GameApp: React.FC = () => {
 			soundRef.current?.playSuccessChime();
 			setOutcomeResult({
 				victory: true,
-				reason: "Every switch, brass dome, and stairwell circuit lit up safely at 3:00 AM. Grandma made it to bed without a single spark!",
-				completedCount: MISSION_TASKS.length,
-				totalCount: MISSION_TASKS.length,
+				reason:
+					s.missionId === "mission1"
+						? "Outlets grounded, bedroom convector warm, and basement boiler steaming safely at 3:00 AM!"
+						: "Every switch, brass dome, and stairwell circuit lit up safely at 3:00 AM. Grandma made it to bed without a single spark!",
+				completedCount: s.missionTasks.length,
+				totalCount: s.missionTasks.length,
 				elapsedSec: s.elapsedSec,
 				cashRemaining: s.cash,
 			});
@@ -315,10 +525,13 @@ export const GameApp: React.FC = () => {
 			window.clearTimeout(id);
 		}
 		fadeTimerRef.current = [];
+		saveToSlot("autosave", true);
 		setShopOpen(false);
 		setWiringFixtureId(null);
 		setTaggerTarget(null);
 		setSettingsOpen(false);
+		setSaveLoadOpen(false);
+		setCheatConsoleOpen(false);
 		setGrandmaShocked(false);
 		setFadeToBlack(true);
 
@@ -331,7 +544,7 @@ export const GameApp: React.FC = () => {
 			fadeTimerRef.current.push(t2);
 		}, 420);
 		fadeTimerRef.current.push(t1);
-	}, []);
+	}, [saveToSlot]);
 
 	// Initialize WebGL Viewport once
 	useEffect(() => {
@@ -352,6 +565,8 @@ export const GameApp: React.FC = () => {
 			headlampOn: stateRef.current.headlampOn,
 			cutsceneActive: false,
 			grandmaShocked: false,
+			graphicsSettings: GraphicsSettings.load(),
+			houseRevision: 0,
 		};
 
 		const viewport = new HouseViewport(mountRef.current, initialViewportState, {
@@ -453,10 +668,20 @@ export const GameApp: React.FC = () => {
 
 				for (const rf of roomFixes) {
 					const lampState = s.simResult.lamps[rf.id];
-					if (lampState?.shockHazard) {
+					const outState = s.simResult.outlets[rf.id];
+					const appState = s.simResult.appliances[rf.id];
+					const haz =
+						lampState?.shockHazard
+							? lampState.chassisVoltageV
+							: outState?.shockHazard
+								? outState.chassisVoltageV
+								: appState?.shockHazard
+									? appState.chassisVoltageV
+									: null;
+					if (haz !== null) {
 						viewportRef.current?.triggerShockFx(rf.position);
 						finalizeGrandmaInspection({
-							reason: `Grandma brushed the ungrounded ${wp.room} metal fixture (${lampState.chassisVoltageV.toFixed(0)}V)!`,
+							reason: `Grandma brushed the ungrounded ${wp.room} fixture (${haz.toFixed(0)}V)!`,
 							shocked: true,
 						});
 						return;
@@ -472,7 +697,7 @@ export const GameApp: React.FC = () => {
 				const s = stateRef.current;
 				setElapsedSec((prev) => prev + dt);
 
-				// Check for critical short circuit or overload in real time
+				// Check for critical short circuit or wire overload in real time
 				if (s.simResult.shortCircuitDetected) {
 					const breaker = s.fixtures.find((f) => f.kind === "breaker");
 					if (breaker && breaker.leftRockerOn) {
@@ -483,6 +708,23 @@ export const GameApp: React.FC = () => {
 							prev.map((f) =>
 								f.kind === "breaker" ? { ...f, leftRockerOn: false } : f,
 							),
+						);
+					}
+				}
+
+				const meltHazards = s.simResult.hazards.filter((h) => h.kind === "wire_melt" && h.cableId);
+				if (meltHazards.length > 0) {
+					const meltedIds = new Set(meltHazards.map((h) => h.cableId!));
+					const activeMelts = s.cables.filter((c) => meltedIds.has(c.id) && !c.melted);
+					if (activeMelts.length > 0) {
+						soundRef.current?.playExplosion();
+						const pt = activeMelts[0].points[0];
+						if (pt) {
+							viewportRef.current?.triggerExplosionFx(pt);
+						}
+						showWarningToast(meltHazards[0].message);
+						setCables((prev) =>
+							prev.map((c) => (meltedIds.has(c.id) ? { ...c, melted: true } : c)),
 						);
 					}
 				}
@@ -525,8 +767,14 @@ export const GameApp: React.FC = () => {
 				const s = stateRef.current;
 				if (s.tool === "hammer" && button === "left") {
 					const sel = s.inventory.find((i) => i.uid === s.selectedInventoryUid);
-					if (!sel || (sel.kind !== "switch" && sel.kind !== "lamp_base")) {
-						showWarningToast("Select a Switch or Lamp Base from inventory first!");
+					const canMount =
+						sel &&
+						(sel.kind === "switch" ||
+							sel.kind === "lamp_base" ||
+							sel.kind === "outlet" ||
+							sel.kind === "appliance");
+					if (!canMount) {
+						showWarningToast("Select a Switch, Lamp, Outlet, or Appliance from inventory first!");
 						return;
 					}
 					if (hitRoom === "exterior") {
@@ -535,9 +783,17 @@ export const GameApp: React.FC = () => {
 					}
 					const { items: nextInv, consumed } = InventoryManager.consumeOne(s.inventory, sel.uid);
 					if (!consumed) return;
+					const placedKind: ElectricalCatalogTypes.PlacedFixture["kind"] =
+						consumed.kind === "switch"
+							? "switch"
+							: consumed.kind === "outlet"
+								? "outlet"
+								: consumed.kind === "appliance"
+									? "appliance"
+									: "lamp";
 					const newFixture: ElectricalCatalogTypes.PlacedFixture = {
 						id: nextUid("fix"),
-						kind: consumed.kind === "switch" ? "switch" : "lamp",
+						kind: placedKind,
 						subType: consumed.itemId,
 						room: hitRoom,
 						position: point,
@@ -593,7 +849,11 @@ export const GameApp: React.FC = () => {
 								? "Breaker Door"
 								: fx.kind === "switch"
 									? ElectricalCatalog.SWITCHES[fx.subType as ElectricalCatalogTypes.SwitchTypeId]?.lidName ?? "Switch Lid"
-									: ElectricalCatalog.LAMP_BASES[fx.subType as ElectricalCatalogTypes.LampBaseTypeId]?.lidName ?? "Lamp Cover";
+									: fx.kind === "outlet"
+										? ElectricalCatalog.OUTLETS[fx.subType as ElectricalCatalogTypes.OutletTypeId]?.lidName ?? "Outlet Faceplate"
+										: fx.kind === "appliance"
+											? ElectricalCatalog.APPLIANCES[fx.subType as ElectricalCatalogTypes.ApplianceTypeId]?.lidName ?? "Appliance Cover"
+											: ElectricalCatalog.LAMP_BASES[fx.subType as ElectricalCatalogTypes.LampBaseTypeId]?.lidName ?? "Lamp Cover";
 
 						setFixtures((prev) =>
 							prev.map((f) => (f.id === fx.id ? { ...f, coverRemoved: true } : f)),
@@ -652,11 +912,22 @@ export const GameApp: React.FC = () => {
 						return;
 					}
 					setFixtures((prev) => prev.filter((f) => f.id !== fx.id));
-					const itemKind = fx.kind === "switch" ? "switch" : "lamp_base";
+					const itemKind: ElectricalCatalogTypes.InventoryItem["kind"] =
+						fx.kind === "switch"
+							? "switch"
+							: fx.kind === "outlet"
+								? "outlet"
+								: fx.kind === "appliance"
+									? "appliance"
+									: "lamp_base";
 					const label =
 						fx.kind === "switch"
 							? ElectricalCatalog.SWITCHES[fx.subType as ElectricalCatalogTypes.SwitchTypeId]?.name ?? fx.subType
-							: ElectricalCatalog.LAMP_BASES[fx.subType as ElectricalCatalogTypes.LampBaseTypeId]?.name ?? fx.subType;
+							: fx.kind === "outlet"
+								? ElectricalCatalog.OUTLETS[fx.subType as ElectricalCatalogTypes.OutletTypeId]?.name ?? fx.subType
+								: fx.kind === "appliance"
+									? ElectricalCatalog.APPLIANCES[fx.subType as ElectricalCatalogTypes.ApplianceTypeId]?.name ?? fx.subType
+									: ElectricalCatalog.LAMP_BASES[fx.subType as ElectricalCatalogTypes.LampBaseTypeId]?.name ?? fx.subType;
 					setInventory((prev) =>
 						InventoryManager.addItem(
 							prev,
@@ -810,6 +1081,18 @@ export const GameApp: React.FC = () => {
 						}
 						return;
 					}
+					if (fx.kind === "appliance") {
+						const nextOn = !fx.leftRockerOn;
+						setFixtures((prev) =>
+							prev.map((f) => (f.id === fx.id ? { ...f, leftRockerOn: nextOn } : f)),
+						);
+						soundRef.current?.playSwitchClick(nextOn);
+						return;
+					}
+					if (fx.kind === "outlet") {
+						showWarningToast("Use Screwdriver [2] RMB to remove faceplate & wire L/N/PE.");
+						return;
+					}
 					if (fx.kind === "lamp") {
 						if (fx.installedBulb) {
 							const removed = fx.installedBulb;
@@ -876,7 +1159,14 @@ export const GameApp: React.FC = () => {
 		const selItem = inventory.find((i) => i.uid === selectedInventoryUid) ?? null;
 		viewportRef.current?.syncExternalState({
 			gameState,
-			overlayOpen: shopOpen || wiringFixtureId !== null || taggerTarget !== null || settingsOpen,
+			overlayOpen:
+				shopOpen ||
+				wiringFixtureId !== null ||
+				taggerTarget !== null ||
+				settingsOpen ||
+				saveLoadOpen ||
+				cheatConsoleOpen ||
+				devEditorOpen,
 			tool,
 			timeOfDay,
 			selectedInventoryItem: selItem,
@@ -887,6 +1177,8 @@ export const GameApp: React.FC = () => {
 			headlampOn,
 			cutsceneActive,
 			grandmaShocked,
+			graphicsSettings,
+			houseRevision,
 		});
 	}, [
 		gameState,
@@ -894,6 +1186,9 @@ export const GameApp: React.FC = () => {
 		wiringFixtureId,
 		taggerTarget,
 		settingsOpen,
+		saveLoadOpen,
+		cheatConsoleOpen,
+		devEditorOpen,
 		tool,
 		timeOfDay,
 		inventory,
@@ -905,21 +1200,59 @@ export const GameApp: React.FC = () => {
 		headlampOn,
 		cutsceneActive,
 		grandmaShocked,
+		graphicsSettings,
+		houseRevision,
 	]);
 
-	// Global keyboard shortcuts (Start on Title, Tool hotkeys, Shop, Settings, Mission Log, Pause)
+	// Global keyboard shortcuts (Start on Title, Tool hotkeys, Shop, Settings, Save/Load, Cheats, Dev Editor, Pause)
 	useEffect(() => {
 		const onKey = (e: KeyboardEvent) => {
+			if (e.code === "F10") {
+				e.preventDefault();
+				setShopOpen(false);
+				setSettingsOpen(false);
+				setSaveLoadOpen(false);
+				setCheatConsoleOpen(false);
+				setWiringFixtureId(null);
+				setTaggerTarget(null);
+				setDevEditorOpen((prev) => !prev);
+				return;
+			}
+
+			if (devEditorOpen) {
+				if (e.code === "Escape") {
+					e.preventDefault();
+					setDevEditorOpen(false);
+				}
+				return;
+			}
+
+			if (e.code === "F5" && (gameState === "playing" || gameState === "paused")) {
+				e.preventDefault();
+				saveToSlot("slot1");
+				return;
+			}
+			if (e.code === "F9" && gameState !== "gameover") {
+				e.preventDefault();
+				loadFromSlot("slot1");
+				return;
+			}
+
 			if (gameState === "title") {
+				if (saveLoadOpen || settingsOpen) {
+					if (e.code === "Escape") {
+						e.preventDefault();
+						setSaveLoadOpen(false);
+						setSettingsOpen(false);
+					}
+					return;
+				}
 				if (e.code === "Enter" || e.code === "Space") {
 					e.preventDefault();
 					startShift();
 				} else if (e.code === "KeyO") {
 					e.preventDefault();
 					setSettingsOpen((prev) => !prev);
-				} else if (e.code === "Escape" && settingsOpen) {
-					e.preventDefault();
-					setSettingsOpen(false);
 				}
 				return;
 			}
@@ -929,7 +1262,13 @@ export const GameApp: React.FC = () => {
 
 			if (e.code === "Escape") {
 				e.preventDefault();
-				if (settingsOpen) {
+				if (cheatConsoleOpen) {
+					setCheatConsoleOpen(false);
+					window.setTimeout(() => viewportRef.current?.requestPointerLockSafe(), 30);
+				} else if (saveLoadOpen) {
+					setSaveLoadOpen(false);
+					window.setTimeout(() => viewportRef.current?.requestPointerLockSafe(), 30);
+				} else if (settingsOpen) {
 					setSettingsOpen(false);
 					window.setTimeout(() => viewportRef.current?.requestPointerLockSafe(), 30);
 				} else if (taggerTarget) {
@@ -953,8 +1292,18 @@ export const GameApp: React.FC = () => {
 				return;
 			}
 
-			if (taggerTarget) {
-				// Let text input accept keys freely while CableTaggerModal is open
+			if (e.code === "Backquote") {
+				e.preventDefault();
+				setShopOpen(false);
+				setSettingsOpen(false);
+				setSaveLoadOpen(false);
+				setWiringFixtureId(null);
+				setTaggerTarget(null);
+				setCheatConsoleOpen((prev) => !prev);
+				return;
+			}
+
+			if (taggerTarget || cheatConsoleOpen || saveLoadOpen) {
 				return;
 			}
 
@@ -1006,11 +1355,28 @@ export const GameApp: React.FC = () => {
 
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
-	}, [gameState, shopOpen, wiringFixtureId, taggerTarget, settingsOpen, cutsceneActive, startShift]);
+	}, [
+		gameState,
+		shopOpen,
+		wiringFixtureId,
+		taggerTarget,
+		settingsOpen,
+		saveLoadOpen,
+		cheatConsoleOpen,
+		devEditorOpen,
+		cutsceneActive,
+		startShift,
+		saveToSlot,
+		loadFromSlot,
+	]);
 
 	const handleLiveWireShock = useCallback(
-		(_voltageV: number, detail: string) => {
+		(voltageV: number, detail: string) => {
 			const s = stateRef.current;
+			if (s.godMode) {
+				showWarningToast(`GODMODE PPE absorbed ${voltageV.toFixed(0)}V AC shock!`);
+				return;
+			}
 			const fx = s.fixtures.find((f) => f.id === s.wiringFixtureId);
 			setWiringFixtureId(null);
 			soundRef.current?.playElectricShock();
@@ -1018,7 +1384,7 @@ export const GameApp: React.FC = () => {
 				viewportRef.current?.triggerShockFx(fx.position);
 			}
 			const statuses = CircuitSolver.evaluateMissionTasks(
-				MISSION_TASKS,
+				s.missionTasks,
 				s.fixtures,
 				s.cables,
 				false,
@@ -1027,13 +1393,89 @@ export const GameApp: React.FC = () => {
 				victory: false,
 				reason: detail,
 				completedCount: statuses.filter((t) => t.completed).length,
-				totalCount: MISSION_TASKS.length,
+				totalCount: s.missionTasks.length,
 				elapsedSec: s.elapsedSec,
 				cashRemaining: s.cash,
 			});
 			setGameState("gameover");
 		},
-		[],
+		[showWarningToast],
+	);
+
+	const handleExecuteCheat = useCallback(
+		(rawCommand: string) => {
+			const s = stateRef.current;
+			const res = CheatCodeEngine.execute(
+				rawCommand,
+				{
+					cash: s.cash,
+					godMode: s.godMode,
+					timeOfDay: s.timeOfDay,
+					inventory: s.inventory,
+					fixtures: s.fixtures,
+					cables: s.cables,
+				},
+				nextUid,
+			);
+
+			setCheatHistory((prev) => [
+				{
+					id: nextUid("cmd"),
+					command: rawCommand.trim(),
+					message: res.message,
+					ok: res.ok,
+				},
+				...prev.slice(0, 14),
+			]);
+
+			if (!res.ok) return;
+			if (res.cashDelta) {
+				setCash((c) => c + res.cashDelta!);
+			}
+			if (res.nextGodMode !== undefined) {
+				setGodMode(res.nextGodMode);
+			}
+			if (res.nextTimeOfDay) {
+				setTimeOfDay(res.nextTimeOfDay);
+			}
+			if (res.nextInventory) {
+				setInventory(res.nextInventory);
+				if (!res.nextInventory.some((i) => i.uid === s.selectedInventoryUid)) {
+					setSelectedInventoryUid(res.nextInventory[0]?.uid ?? null);
+				}
+			}
+			if (res.nextFixtures) {
+				setFixtures(res.nextFixtures);
+			}
+			if (res.nextCables) {
+				setCables(res.nextCables);
+			}
+			if (res.teleport) {
+				viewportRef.current?.setCameraState(
+					res.teleport.position,
+					res.teleport.yaw,
+					res.teleport.pitch,
+				);
+				setRoom(res.teleport.room);
+			}
+			if (res.triggerInstantVictory) {
+				setCheatConsoleOpen(false);
+				setGrandmaPassed(true);
+				soundRef.current?.playSuccessChime();
+				setOutcomeResult({
+					victory: true,
+					reason: "Grandma inspection passed via apprentice override.",
+					completedCount: s.missionTasks.length,
+					totalCount: s.missionTasks.length,
+					elapsedSec: s.elapsedSec,
+					cashRemaining: s.cash,
+				});
+				setGameState("gameover");
+			} else {
+				soundRef.current?.playCableTag();
+			}
+		},
+		[nextUid],
 	);
 
 	const handleConnectNodes = useCallback(
@@ -1042,7 +1484,7 @@ export const GameApp: React.FC = () => {
 			const s = stateRef.current;
 			const vA = CircuitSolver.getNodeVoltage(s.simResult, wiringFixtureId, nodeA);
 			const vB = CircuitSolver.getNodeVoltage(s.simResult, wiringFixtureId, nodeB);
-			if (Math.max(vA, vB) > 45) {
+			if (Math.max(vA, vB) > 45 && !s.godMode) {
 				handleLiveWireShock(
 					Math.max(vA, vB),
 					`Electrocuted! You connected energized ${Math.max(vA, vB).toFixed(0)}V AC wiring without isolating the Main Breaker first.`,
@@ -1105,7 +1547,7 @@ export const GameApp: React.FC = () => {
 			const s = stateRef.current;
 			const vA = CircuitSolver.getNodeVoltage(s.simResult, wiringFixtureId, nodeA);
 			const vB = CircuitSolver.getNodeVoltage(s.simResult, wiringFixtureId, nodeB);
-			if (Math.max(vA, vB) > 45) {
+			if (Math.max(vA, vB) > 45 && !s.godMode) {
 				handleLiveWireShock(
 					Math.max(vA, vB),
 					`Electrocuted! You detached energized ${Math.max(vA, vB).toFixed(0)}V AC conductors without isolating the Main Breaker first.`,
@@ -1176,26 +1618,41 @@ export const GameApp: React.FC = () => {
 
 			{gameState === "title" && (
 				<TitleOverlay
+					key={catalogRevision}
+					selectedMissionId={missionId}
+					hasAnySave={saveSlots.some((s) => s.save !== null)}
+					onSelectMission={selectMission}
 					onStart={startShift}
+					onOpenSaveLoad={() => {
+						setSaveNotice(null);
+						setSaveLoadOpen(true);
+					}}
 					onOpenSettings={() => setSettingsOpen(true)}
+					onOpenDevEditor={() => {
+						setSettingsOpen(false);
+						setSaveLoadOpen(false);
+						setDevEditorOpen(true);
+					}}
 				/>
 			)}
 
 			{gameState !== "title" && (
 				<GameHud
 					gameState={gameState}
+					missionTitle={missionDef.title}
 					room={room}
 					cash={cash}
 					tool={tool}
 					timeOfDay={timeOfDay}
 					inventory={inventory}
 					selectedInventoryUid={selectedInventoryUid}
-					tasks={MISSION_TASKS}
+					tasks={missionTasks}
 					taskStatuses={taskStatuses}
 					simResult={simResult}
 					crosshair={crosshair}
 					headlampOn={headlampOn}
 					muted={muted}
+					godMode={godMode}
 					showMissionLog={showMissionLog}
 					cutsceneActive={cutsceneActive}
 					grandmaDialogue={grandmaDialogue}
@@ -1207,13 +1664,43 @@ export const GameApp: React.FC = () => {
 						setWiringFixtureId(null);
 						setTaggerTarget(null);
 						setSettingsOpen(false);
+						setSaveLoadOpen(false);
+						setCheatConsoleOpen(false);
 						setShopOpen(true);
+					}}
+					onOpenSaveLoad={() => {
+						setWiringFixtureId(null);
+						setTaggerTarget(null);
+						setSettingsOpen(false);
+						setShopOpen(false);
+						setCheatConsoleOpen(false);
+						setSaveNotice(null);
+						setSaveLoadOpen(true);
+					}}
+					onOpenCheats={() => {
+						setWiringFixtureId(null);
+						setTaggerTarget(null);
+						setSettingsOpen(false);
+						setShopOpen(false);
+						setSaveLoadOpen(false);
+						setCheatConsoleOpen(true);
 					}}
 					onOpenSettings={() => {
 						setWiringFixtureId(null);
 						setTaggerTarget(null);
 						setShopOpen(false);
+						setSaveLoadOpen(false);
+						setCheatConsoleOpen(false);
 						setSettingsOpen(true);
+					}}
+					onOpenDevEditor={() => {
+						setWiringFixtureId(null);
+						setTaggerTarget(null);
+						setShopOpen(false);
+						setSaveLoadOpen(false);
+						setCheatConsoleOpen(false);
+						setSettingsOpen(false);
+						setDevEditorOpen(true);
 					}}
 					onToggleMissionLog={() => setShowMissionLog((prev) => !prev)}
 					onToggleHeadlamp={() => setHeadlampOn((prev) => !prev)}
@@ -1242,6 +1729,7 @@ export const GameApp: React.FC = () => {
 
 			{shopOpen && gameState === "playing" && (
 				<SupplyShopModal
+					key={catalogRevision}
 					cash={cash}
 					onBuySwitch={(id) => {
 						const item = ElectricalCatalog.SWITCHES[id];
@@ -1284,6 +1772,36 @@ export const GameApp: React.FC = () => {
 								() => nextUid("bulb"),
 							);
 							const match = updated.find((u) => u.kind === "bulb" && u.itemId === id && u.wear === 0);
+							if (match) setSelectedInventoryUid(match.uid);
+							return updated;
+						});
+					}}
+					onBuyOutlet={(id) => {
+						const item = ElectricalCatalog.OUTLETS[id];
+						if (cash < item.price) return;
+						setCash((c) => c - item.price);
+						setInventory((prev) => {
+							const updated = InventoryManager.addItem(
+								prev,
+								{ kind: "outlet", itemId: id, label: item.name, quantity: 1, wear: 0 },
+								() => nextUid("out"),
+							);
+							const match = updated.find((u) => u.kind === "outlet" && u.itemId === id);
+							if (match) setSelectedInventoryUid(match.uid);
+							return updated;
+						});
+					}}
+					onBuyAppliance={(id) => {
+						const item = ElectricalCatalog.APPLIANCES[id];
+						if (cash < item.price) return;
+						setCash((c) => c - item.price);
+						setInventory((prev) => {
+							const updated = InventoryManager.addItem(
+								prev,
+								{ kind: "appliance", itemId: id, label: item.name, quantity: 1, wear: 0 },
+								() => nextUid("app"),
+							);
+							const match = updated.find((u) => u.kind === "appliance" && u.itemId === id);
 							if (match) setSelectedInventoryUid(match.uid);
 							return updated;
 						});
@@ -1350,6 +1868,37 @@ export const GameApp: React.FC = () => {
 				/>
 			)}
 
+			{saveLoadOpen && (
+				<SaveLoadModal
+					canSave={gameState === "playing" || gameState === "paused"}
+					slots={saveSlots}
+					statusNotice={saveNotice}
+					onSaveSlot={(slotId) => saveToSlot(slotId)}
+					onLoadSlot={(slotId) => loadFromSlot(slotId)}
+					onDeleteSlot={(slotId) => {
+						SaveGameManager.deleteSlot(slotId);
+						setSaveSlotsRevision((r) => r + 1);
+						setSaveNotice(`Deleted ${slotId}.`);
+					}}
+					onClose={() => {
+						setSaveLoadOpen(false);
+						window.setTimeout(() => viewportRef.current?.requestPointerLockSafe(), 30);
+					}}
+				/>
+			)}
+
+			{cheatConsoleOpen && gameState !== "title" && gameState !== "gameover" && (
+				<CheatConsoleModal
+					godMode={godMode}
+					history={cheatHistory}
+					onExecuteCheat={handleExecuteCheat}
+					onClose={() => {
+						setCheatConsoleOpen(false);
+						window.setTimeout(() => viewportRef.current?.requestPointerLockSafe(), 30);
+					}}
+				/>
+			)}
+
 			{settingsOpen && (
 				<SettingsModal
 					wireColorConvention={wireColorConvention}
@@ -1357,9 +1906,76 @@ export const GameApp: React.FC = () => {
 						setWireColorConvention(id);
 						WireColorConventions.saveId(id);
 					}}
+					graphicsSettings={graphicsSettings}
+					onChangeGraphicsSettings={(next) => {
+						setGraphicsSettings(next);
+						GraphicsSettings.save(next);
+					}}
 					onClose={() => {
 						setSettingsOpen(false);
 						window.setTimeout(() => viewportRef.current?.requestPointerLockSafe(), 30);
+					}}
+				/>
+			)}
+
+			{devEditorOpen && (
+				<DeveloperEditorModal
+					activeHouseId={HouseLayout.getActiveHouseId()}
+					onHouseSaved={(bundle) => {
+						HouseLayout.setActiveHouse(bundle.meta.id, bundle);
+						GrandmaPathfinder.invalidateCache();
+						setHouseRevision((r) => r + 1);
+						viewportRef.current?.reloadHouseBundle();
+					}}
+					onPartSaved={() => {
+						ElectricalCatalog.reloadRegistry();
+						setCatalogRevision((r) => r + 1);
+						setHouseRevision((r) => r + 1);
+					}}
+					onMissionSaved={() => {
+						setCatalogRevision((r) => r + 1);
+					}}
+					onPlaytestMission={(targetMissionId) => {
+						setDevEditorOpen(false);
+						setCatalogRevision((r) => r + 1);
+						const m = MissionCatalog.getById(targetMissionId);
+						const targetHouseId = m.houseId ?? "house0";
+						HouseLayout.setActiveHouse(targetHouseId);
+						GrandmaPathfinder.invalidateCache();
+						setHouseRevision((r) => r + 1);
+						viewportRef.current?.reloadHouseBundle();
+						viewportRef.current?.resetPlayerSpawn();
+						const starter = InventoryManager.createStarterInventory(targetMissionId);
+						setMissionId(targetMissionId);
+						setCash(m.startingCash);
+						setInventory(starter);
+						setSelectedInventoryUid(starter[0]?.uid ?? null);
+						setFixtures(createInitialFixtures());
+						setCables([]);
+						setDraftCable(null);
+						setGrandmaPassed(false);
+						setGrandmaShocked(false);
+						setOutcomeResult(null);
+						setElapsedSec(0);
+						document.body.dataset.state = "playing";
+						setGameState("playing");
+						window.setTimeout(() => viewportRef.current?.requestPointerLockSafe(), 40);
+					}}
+					onClearCustomContent={() => {
+						DeveloperContentStore.clearAllCustomContent();
+						ElectricalCatalog.reloadRegistry();
+						HouseLayout.setActiveHouse("house0");
+						GrandmaPathfinder.invalidateCache();
+						setCatalogRevision((r) => r + 1);
+						setHouseRevision((r) => r + 1);
+						viewportRef.current?.reloadHouseBundle();
+						viewportRef.current?.resetPlayerSpawn();
+					}}
+					onClose={() => {
+						setDevEditorOpen(false);
+						if (gameState === "playing") {
+							window.setTimeout(() => viewportRef.current?.requestPointerLockSafe(), 30);
+						}
 					}}
 				/>
 			)}
@@ -1373,3 +1989,4 @@ export const GameApp: React.FC = () => {
 		</div>
 	);
 };
+

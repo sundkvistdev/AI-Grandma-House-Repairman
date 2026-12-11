@@ -4,6 +4,10 @@ import { ElectricalCatalogTypes } from "../simulation/ElectricalCatalogTypes";
 import { PartCatalogLoaderTypes } from "../simulation/PartCatalogLoaderTypes";
 import { HouseMaterialPalette } from "./HouseMaterials";
 
+import { PartSubpartEngine } from "./PartSubpartEngine";
+import { PartSubpartEngineTypes } from "./PartSubpartEngineTypes";
+import { GraphicsSettingsTypes } from "../simulation/GraphicsSettingsTypes";
+
 export interface FixtureVisualHandle {
 	fixtureId: string;
 	group: THREE.Group;
@@ -12,7 +16,8 @@ export interface FixtureVisualHandle {
 	rightRockerMesh?: THREE.Mesh;
 	bulbGroup: THREE.Group;
 	bulbGlassMat?: THREE.MeshStandardMaterial;
-	bulbLight?: THREE.PointLight;
+	heatIndicatorMats: THREE.MeshStandardMaterial[];
+	subpartHandles: PartSubpartEngineTypes.SubpartRuntimeHandle[];
 	hitboxMesh: THREE.Mesh;
 	highlightRing: THREE.Mesh;
 	partMeshes: THREE.Mesh[];
@@ -93,7 +98,6 @@ function buildElementMesh(
 		const curve = new THREE.CatmullRomCurve3(helixPts);
 		geo = new THREE.TubeGeometry(curve, 48, el.tubeRadius ?? 0.008, 8, false);
 	} else if (el.shape === "chain") {
-		// Group of links handled separately below; single link fallback here
 		geo = new THREE.TorusGeometry(el.radius ?? 0.022, el.tubeRadius ?? 0.0055, 8, 14);
 	}
 
@@ -170,7 +174,8 @@ export const FixtureMeshes = {
 	buildFixture(
 		fixture: ElectricalCatalogTypes.PlacedFixture,
 		palette: HouseMaterialPalette,
-		allowPointLight: boolean,
+		allowLights: boolean,
+		geoDefOverride?: PartCatalogLoaderTypes.FixtureGeometryDefinition | null,
 	): FixtureVisualHandle {
 		const group = new THREE.Group();
 		group.position.set(fixture.position.x, fixture.position.y, fixture.position.z);
@@ -184,13 +189,14 @@ export const FixtureMeshes = {
 		let leftRockerMesh: THREE.Mesh | undefined;
 		let rightRockerMesh: THREE.Mesh | undefined;
 		let bulbGlassMat: THREE.MeshStandardMaterial | undefined;
-		let bulbLight: THREE.PointLight | undefined;
+		const heatIndicatorMats: THREE.MeshStandardMaterial[] = [];
 		const partMeshes: THREE.Mesh[] = [];
+		let subpartHandles: PartSubpartEngineTypes.SubpartRuntimeHandle[] = [];
 
-		const geoDef = ElectricalCatalog.getGeometryForFixture(fixture);
+		const geoDef = geoDefOverride !== undefined ? geoDefOverride : ElectricalCatalog.getGeometryForFixture(fixture);
 
 		if (geoDef) {
-			for (const el of geoDef.elements) {
+			geoDef.elements.forEach((el, elIdx) => {
 				if (el.shape === "chain") {
 					const links = el.links ?? 6;
 					const startZ = el.startZ ?? 0.08;
@@ -201,21 +207,23 @@ export const FixtureMeshes = {
 						const link = new THREE.Mesh(linkGeo, mat);
 						link.position.z = startZ + l * stepZ;
 						if (l % 2 === 1) link.rotation.y = Math.PI / 2;
+						link.userData.partElIndex = elIdx;
 						group.add(link);
 						partMeshes.push(link);
 					}
-					continue;
+					return;
 				}
 
 				const mesh = buildElementMesh(el, palette);
-				if (!mesh) continue;
+				if (!mesh) return;
+				mesh.userData.partElIndex = elIdx;
 				partMeshes.push(mesh);
 
 				if (el.role === "cover") {
 					coverGroup.add(mesh);
 				} else if (el.role === "leftRocker") {
 					leftRockerMesh = mesh;
-					if (fixture.kind === "breaker") {
+					if (fixture.kind === "breaker" || fixture.kind === "appliance") {
 						group.add(mesh);
 					} else {
 						coverGroup.add(mesh);
@@ -223,10 +231,24 @@ export const FixtureMeshes = {
 				} else if (el.role === "rightRocker") {
 					rightRockerMesh = mesh;
 					coverGroup.add(mesh);
+				} else if (el.role === "heatIndicator") {
+					const mat = mesh.material as THREE.MeshStandardMaterial;
+					heatIndicatorMats.push(mat);
+					group.add(mesh);
 				} else {
 					group.add(mesh);
 				}
-			}
+			});
+
+			// Build modular JSON subpart hierarchy (rocker_switch, indicator_bulb, light_source, etc.)
+			subpartHandles = PartSubpartEngine.buildSubpartTree(
+				geoDef.subparts,
+				group,
+				coverGroup,
+				palette,
+				allowLights,
+				partMeshes,
+			);
 
 			// Render terminal posts for switches / lamps driven by part JSON metadata
 			const defs = ElectricalCatalog.getTerminalsForFixture(fixture);
@@ -260,7 +282,6 @@ export const FixtureMeshes = {
 
 		if (fixture.kind === "lamp") {
 			const bulbOffsetZ = geoDef?.bulbOffsetZ ?? 0.11;
-			const lightOffsetZ = geoDef?.lightOffsetZ ?? 0.255;
 			bulbGroup.position.z = bulbOffsetZ;
 
 			bulbGlassMat = new THREE.MeshStandardMaterial({
@@ -274,22 +295,10 @@ export const FixtureMeshes = {
 			const bulbType = fixture.installedBulb?.bulbType ?? "incandescent_60";
 			buildBulbGeometry(bulbType, palette, bulbGlassMat, bulbGroup);
 			bulbGroup.visible = Boolean(fixture.installedBulb);
-
-			if (allowPointLight) {
-				bulbLight = new THREE.PointLight(0xffcb80, 0, 14, 2);
-				bulbLight.position.set(0, 0, lightOffsetZ);
-				bulbLight.shadow.mapSize.set(1024, 1024);
-				bulbLight.shadow.bias = -0.0005;
-				bulbLight.shadow.normalBias = 0.028;
-				bulbLight.shadow.camera.near = 0.15;
-				bulbLight.shadow.camera.far = 12;
-				group.add(bulbLight);
-			}
 		}
 
-		// Crisp Hover Highlight Ring around fixture perimeter (shown when crosshair targets this fixture)
-		const ringInner = fixture.kind === "breaker" ? 0.29 : 0.145;
-		const ringOuter = fixture.kind === "breaker" ? 0.325 : 0.172;
+		const ringInner = fixture.kind === "breaker" ? 0.29 : fixture.kind === "appliance" ? 0.42 : 0.145;
+		const ringOuter = fixture.kind === "breaker" ? 0.325 : fixture.kind === "appliance" ? 0.46 : 0.172;
 		const highlightRing = new THREE.Mesh(
 			new THREE.RingGeometry(ringInner, ringOuter, 32),
 			new THREE.MeshBasicMaterial({
@@ -322,7 +331,8 @@ export const FixtureMeshes = {
 			rightRockerMesh,
 			bulbGroup,
 			bulbGlassMat,
-			bulbLight,
+			heatIndicatorMats,
+			subpartHandles,
 			hitboxMesh,
 			highlightRing,
 			partMeshes,
@@ -339,9 +349,16 @@ export const FixtureMeshes = {
 	syncFixtureVisuals(
 		handle: FixtureVisualHandle,
 		fixture: ElectricalCatalogTypes.PlacedFixture,
-		brightness: number,
+		signalData: {
+			voltageV: number;
+			currentA: number;
+			brightness: number;
+			heatingActive: boolean;
+		},
 		exploded: boolean,
+		graphics: GraphicsSettingsTypes.GraphicsSettings,
 		allowShadowCast = false,
+		allowLightEmission = true,
 	): void {
 		handle.coverGroup.visible = !fixture.coverRemoved && !exploded;
 
@@ -356,36 +373,72 @@ export const FixtureMeshes = {
 			handle.rightRockerMesh.rotation.x = fixture.rightRockerOn ? -0.24 : 0.24;
 		}
 
+		if (fixture.kind === "appliance" && handle.heatIndicatorMats.length > 0) {
+			const heating = signalData.heatingActive && !exploded;
+			for (const mat of handle.heatIndicatorMats) {
+				if (heating) {
+					mat.color.setHex(0xff6b2b);
+					mat.emissive.setHex(0xff4d0a);
+					mat.emissiveIntensity = 1.9;
+				} else {
+					mat.color.setHex(0x4a2218);
+					mat.emissive.setHex(0x000000);
+					mat.emissiveIntensity = 0;
+				}
+			}
+		}
+
+		let bulbColorHex = "#ffcb80";
+		let bulbWatts = 60;
+		let effectiveBulbBrightness = 0;
+
 		if (fixture.kind === "lamp") {
 			handle.bulbGroup.visible = Boolean(fixture.installedBulb) && !exploded;
 			if (handle.bulbGlassMat && fixture.installedBulb) {
 				const def = ElectricalCatalog.BULBS[fixture.installedBulb.bulbType];
+				bulbColorHex = def?.colorHex ?? "#ffcb80";
+				bulbWatts = def?.watts ?? 60;
 				if (fixture.installedBulb.burnedOut || exploded) {
 					handle.bulbGlassMat.color.setHex(0x2a2523);
 					handle.bulbGlassMat.emissive.setHex(0x000000);
 					handle.bulbGlassMat.emissiveIntensity = 0;
-				} else if (brightness > 0.02 && def) {
+				} else if (signalData.brightness > 0.02 && def) {
+					effectiveBulbBrightness = signalData.brightness;
 					handle.bulbGlassMat.color.set(def.colorHex);
 					handle.bulbGlassMat.emissive.set(def.colorHex);
-					handle.bulbGlassMat.emissiveIntensity = brightness * 2.8;
+					handle.bulbGlassMat.emissiveIntensity = signalData.brightness * 2.8;
 				} else {
 					handle.bulbGlassMat.color.setHex(0xebe5d8);
 					handle.bulbGlassMat.emissive.setHex(0x000000);
 					handle.bulbGlassMat.emissiveIntensity = 0;
 				}
 			}
-			if (handle.bulbLight) {
-				if (fixture.installedBulb && !fixture.installedBulb.burnedOut && !exploded && brightness > 0.02) {
-					const def = ElectricalCatalog.BULBS[fixture.installedBulb.bulbType];
-					handle.bulbLight.color.set(def?.colorHex ?? "#ffcb80");
-					const wattScale = Math.sqrt((def?.watts ?? 60) / 60);
-					handle.bulbLight.intensity = brightness * 14.5 * Math.min(1.85, Math.max(0.55, wattScale));
-					handle.bulbLight.castShadow = allowShadowCast;
-				} else {
-					handle.bulbLight.intensity = 0;
-					handle.bulbLight.castShadow = false;
-				}
-			}
 		}
+
+		const bus: PartSubpartEngineTypes.FixtureSignalBus = {
+			voltage: signalData.voltageV,
+			normalized_voltage: Math.min(1.5, signalData.voltageV / 230),
+			current: signalData.currentA,
+			is_energized: !exploded && signalData.voltageV >= 100,
+			heating_active: !exploded && signalData.heatingActive,
+			left_rocker: fixture.leftRockerOn,
+			right_rocker: fixture.rightRockerOn,
+			is_on: fixture.leftRockerOn,
+			cover_closed: !fixture.coverRemoved,
+			bulb_brightness: effectiveBulbBrightness,
+			bulb_color: bulbColorHex,
+			bulb_watts: bulbWatts,
+		};
+
+		PartSubpartEngine.syncSubparts(handle.subpartHandles, bus, {
+			allowShadowCast,
+			allowLightEmission,
+			shadowMapSize: graphics.shadowMapSize,
+			flaresEnabled: graphics.flaresEnabled,
+			flareIntensity: graphics.flareIntensity,
+			exploded,
+		});
 	},
 };
+
+

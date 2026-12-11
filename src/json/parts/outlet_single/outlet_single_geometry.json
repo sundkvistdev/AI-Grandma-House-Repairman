@@ -1,0 +1,81 @@
+{
+	"hitboxSize": [0.24, 0.24, 0.34],
+	"terminalPostMode": "ring",
+	"elements": [
+		{
+			"role": "base",
+			"shape": "cylinder",
+			"radiusTop": 0.048,
+			"radiusBottom": 0.048,
+			"height": 0.036,
+			"segments": 18,
+			"pos": [0, 0, 0.012],
+			"rot": [1.5708, 0, 0],
+			"material": "ironRustic"
+		},
+		{
+			"role": "base",
+			"shape": "box",
+			"size": [0.11, 0.11, 0.008],
+			"pos": [0, 0, 0.028],
+			"material": "steelBrushed"
+		},
+		{
+			"role": "cover",
+			"shape": "box",
+			"size": [0.135, 0.135, 0.018],
+			"pos": [0, 0, 0.038],
+			"material": "#ebe6dc",
+			"roughness": 0.45
+		},
+		{
+			"role": "cover",
+			"shape": "cylinder",
+			"radiusTop": 0.044,
+			"radiusBottom": 0.044,
+			"height": 0.014,
+			"segments": 20,
+			"pos": [0, 0, 0.045],
+			"rot": [1.5708, 0, 0],
+			"material": "#262a33",
+			"roughness": 0.65
+		},
+		{
+			"role": "cover",
+			"shape": "cylinder",
+			"radiusTop": 0.007,
+			"radiusBottom": 0.007,
+			"height": 0.018,
+			"segments": 10,
+			"pos": [-0.02, 0, 0.047],
+			"rot": [1.5708, 0, 0],
+			"material": "#111318"
+		},
+		{
+			"role": "cover",
+			"shape": "cylinder",
+			"radiusTop": 0.007,
+			"radiusBottom": 0.007,
+			"height": 0.018,
+			"segments": 10,
+			"pos": [0.02, 0, 0.047],
+			"rot": [1.5708, 0, 0],
+			"material": "#111318"
+		},
+		{
+			"role": "cover",
+			"shape": "box",
+			"size": [0.01, 0.014, 0.014],
+			"pos": [0, 0.039, 0.05],
+			"material": "brassPolished"
+		},
+		{
+			"role": "cover",
+			"shape": "box",
+			"size": [0.01, 0.014, 0.014],
+			"pos": [0, -0.039, 0.05],
+			"material": "brassPolished"
+		}
+	]
+}
+

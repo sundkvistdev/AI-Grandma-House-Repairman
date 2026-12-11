@@ -1,0 +1,7 @@
+{
+	"defaultMission": "mission0",
+	"missions": [
+		"mission0_tasks.json",
+		"mission1_tasks.json"
+	]
+}

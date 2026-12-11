@@ -47,5 +47,27 @@
 			"material": "frostedDome",
 			"renderOrder": 2
 		}
+	],
+	"subparts": [
+		{
+			"id": "main_emitter",
+			"type": "subpart",
+			"template": "light_source",
+			"pos": [0, 0, 0.255],
+			"signalBindingIn": "voltage",
+			"templateArgs": {
+				"lightType": "point",
+				"useInstalledBulb": true,
+				"ratedVoltage": 230,
+				"dimThresholdV": 110,
+				"intensity": 15.5,
+				"distance": 15,
+				"decay": 2,
+				"castShadow": true,
+				"flareEnabled": true,
+				"flareSize": 0.52
+			}
+		}
 	]
 }
+

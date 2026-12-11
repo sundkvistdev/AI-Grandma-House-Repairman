@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { HouseLayout } from "../simulation/HouseLayout";
+import { HouseLoaderTypes } from "../simulation/HouseLoaderTypes";
 import { HouseMaterialPalette } from "./HouseMaterials";
 
 export interface HouseBuildResult {
@@ -26,14 +27,26 @@ function addBox(
 	receiveShadow = true,
 	castShadow = false,
 	raycastSurface?: THREE.Mesh[],
+	rotY = 0,
+	rot?: [number, number, number],
+	editorTag?: { type: string; index: number },
 ): THREE.Mesh {
 	const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
 	mesh.position.set(x, y, z);
+	if (rot) {
+		mesh.rotation.set(rot[0], rot[1], rot[2]);
+	} else if (rotY) {
+		mesh.rotation.y = rotY;
+	}
 	mesh.receiveShadow = receiveShadow;
 	mesh.castShadow = castShadow;
 	if (raycastSurface) {
 		mesh.userData.isMountSurface = true;
 		raycastSurface.push(mesh);
+	}
+	if (editorTag) {
+		mesh.userData.editorElementType = editorTag.type;
+		mesh.userData.editorIndex = editorTag.index;
 	}
 	parent.add(mesh);
 	return mesh;
@@ -45,58 +58,72 @@ function addWindowFrame(
 	y: number,
 	z: number,
 	rotY: number,
+	width: number,
+	height: number,
 	palette: HouseMaterialPalette,
-): void {
+	editorIndex?: number,
+): THREE.Group {
 	const winGroup = new THREE.Group();
 	winGroup.position.set(x, y, z);
 	winGroup.rotation.y = rotY;
+	if (editorIndex !== undefined) {
+		winGroup.userData.editorElementType = "window";
+		winGroup.userData.editorIndex = editorIndex;
+	}
 
-	const sill = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.08, 0.24), palette.trimWood);
-	sill.position.y = -0.68;
+	const sx = width / 1.36;
+	const sy = height / 1.36;
+
+	const sill = new THREE.Mesh(new THREE.BoxGeometry(1.36 * sx, 0.08, 0.24), palette.trimWood);
+	sill.position.y = -0.68 * sy;
 	sill.castShadow = true;
 	sill.receiveShadow = true;
 	winGroup.add(sill);
 
-	const header = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.08, 0.22), palette.trimWood);
-	header.position.y = 0.68;
+	const header = new THREE.Mesh(new THREE.BoxGeometry(1.36 * sx, 0.08, 0.22), palette.trimWood);
+	header.position.y = 0.68 * sy;
 	header.castShadow = true;
 	header.receiveShadow = true;
 	winGroup.add(header);
 
-	const jambL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.32, 0.22), palette.trimWood);
-	jambL.position.x = -0.64;
+	const jambL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.32 * sy, 0.22), palette.trimWood);
+	jambL.position.x = -0.64 * sx;
 	jambL.castShadow = true;
 	jambL.receiveShadow = true;
 	winGroup.add(jambL);
 
-	const jambR = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.32, 0.22), palette.trimWood);
-	jambR.position.x = 0.64;
+	const jambR = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.32 * sy, 0.22), palette.trimWood);
+	jambR.position.x = 0.64 * sx;
 	jambR.castShadow = true;
 	jambR.receiveShadow = true;
 	winGroup.add(jambR);
 
-	const mullionV = new THREE.Mesh(new THREE.BoxGeometry(0.04, 1.28, 0.06), palette.trimWood);
+	const mullionV = new THREE.Mesh(new THREE.BoxGeometry(0.04, 1.28 * sy, 0.06), palette.trimWood);
 	mullionV.castShadow = true;
 	winGroup.add(mullionV);
-	const mullionH = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.04, 0.06), palette.trimWood);
+	const mullionH = new THREE.Mesh(new THREE.BoxGeometry(1.2 * sx, 0.04, 0.06), palette.trimWood);
 	mullionH.castShadow = true;
 	winGroup.add(mullionH);
 
-	const glass = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.26), palette.windowGlass);
+	const glass = new THREE.Mesh(new THREE.PlaneGeometry(1.2 * sx, 1.26 * sy), palette.windowGlass);
 	winGroup.add(glass);
 
 	parent.add(winGroup);
+	return winGroup;
 }
 
 export const HouseBuilder = {
-	build(palette: HouseMaterialPalette): HouseBuildResult {
+	build(
+		palette: HouseMaterialPalette,
+		bundleOverride?: HouseLoaderTypes.LoadedHouseBundle,
+	): HouseBuildResult {
 		const root = new THREE.Group();
 		const surfaceMeshes: THREE.Mesh[] = [];
 		const slotRings = new Map<string, THREE.Mesh>();
-		const bundle = HouseLayout.getHouseBundle();
+		const bundle = bundleOverride ?? HouseLayout.getHouseBundle();
 		const geo = bundle.geometry;
 
-		// 1. Exterior 3 AM Night Lawn & Porch Path + Streetlamp (offset away from basement pit [-4.5..4.5, -7.5..-1.5])
+		// 1. Exterior 3 AM Night Lawn & Porch Path + Streetlamp
 		const lawnFront = new THREE.Mesh(new THREE.PlaneGeometry(60, 26), palette.nightLawn);
 		lawnFront.rotation.x = -Math.PI / 2;
 		lawnFront.position.set(0, -0.05, 16.0);
@@ -135,7 +162,7 @@ export const HouseBuilder = {
 		root.add(lampPost);
 		const lampHead = new THREE.Mesh(
 			new THREE.SphereGeometry(0.22, 12, 10),
-			new THREE.MeshStandardMaterial({ color: 0xffd28a, emissive: 0xffb347, emissiveIntensity: 1.5 }),
+			new THREE.MeshStandardMaterial({ color: 0xffd28a, emissive: 0xffb347, emissiveIntensity: 1.8 }),
 		);
 		lampHead.position.set(-5.2, 3.85, 6.4);
 		root.add(lampHead);
@@ -167,8 +194,8 @@ export const HouseBuilder = {
 			root.add(tree);
 		}
 
-		// 2. Ceilings and Floors from house0_geometry.json
-		for (const item of geo.ceilingsAndFloors) {
+		// 2. Ceilings and Floors
+		geo.ceilingsAndFloors.forEach((item, index) => {
 			addBox(
 				root,
 				item.size[0],
@@ -181,11 +208,14 @@ export const HouseBuilder = {
 				true,
 				Boolean(item.castShadow),
 				item.mount ? surfaceMeshes : undefined,
+				item.rotY ?? 0,
+				item.rot,
+				{ type: "floor", index },
 			);
-		}
+		});
 
-		// 3. Structural Walls from house0_geometry.json
-		for (const item of geo.walls) {
+		// 3. Structural Walls
+		geo.walls.forEach((item, index) => {
 			addBox(
 				root,
 				item.size[0],
@@ -198,14 +228,17 @@ export const HouseBuilder = {
 				true,
 				true,
 				item.mount ? surfaceMeshes : undefined,
+				item.rotY ?? 0,
+				item.rot,
+				{ type: "wall", index },
 			);
-		}
+		});
 
-		// Hinged Swinging Front Door (opens smoothly when Grandma enters at 3 AM!)
+		// Hinged Swinging Front Door
 		const fd = geo.frontDoor;
-		addBox(root, 0.1, 2.28, 0.2, -0.65, 1.14, 7.0, palette.trimWood, true, true);
-		addBox(root, 0.1, 2.28, 0.2, 0.65, 1.14, 7.0, palette.trimWood, true, true);
-		addBox(root, 1.4, 0.1, 0.2, 0, 2.28, 7.0, palette.trimWood, true, true);
+		addBox(root, 0.1, 2.28, 0.2, -0.65, 1.14, fd.hingePos[2], palette.trimWood, true, true);
+		addBox(root, 0.1, 2.28, 0.2, 0.65, 1.14, fd.hingePos[2], palette.trimWood, true, true);
+		addBox(root, 1.4, 0.1, 0.2, 0, 2.28, fd.hingePos[2], palette.trimWood, true, true);
 
 		const frontDoorPivot = new THREE.Group();
 		frontDoorPivot.position.set(fd.hingePos[0], fd.hingePos[1], fd.hingePos[2]);
@@ -222,12 +255,22 @@ export const HouseBuilder = {
 		frontDoorPivot.add(doorKnob);
 		root.add(frontDoorPivot);
 
-		// 4. Windows from house0_geometry.json
-		for (const win of geo.windows) {
-			addWindowFrame(root, win.pos[0], win.pos[1], win.pos[2], win.rotY, palette);
-		}
+		// 4. Windows
+		geo.windows.forEach((win, idx) => {
+			addWindowFrame(
+				root,
+				win.pos[0],
+				win.pos[1],
+				win.pos[2],
+				win.rotY,
+				win.width ?? 1.36,
+				win.height ?? 1.36,
+				palette,
+				idx,
+			);
+		});
 
-		// 5. Staircases & Railings from house0_geometry.json
+		// 5. Staircases & Railings
 		for (const st of geo.stairs) {
 			const stepRun = (st.endZ - st.startZ) / st.stepCount;
 			const stepRise = (st.endY - st.startY) / st.stepCount;
@@ -268,10 +311,9 @@ export const HouseBuilder = {
 			}
 
 			if (st.hasRailings) {
-				const dx = 0;
 				const dy = st.endY - st.startY;
 				const dz = st.endZ - st.startZ;
-				const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+				const len = Math.sqrt(dy * dy + dz * dz);
 				const railMesh = new THREE.Mesh(
 					new THREE.CylinderGeometry(0.034, 0.034, len + 0.12, 10),
 					palette.trimWood,
@@ -289,7 +331,7 @@ export const HouseBuilder = {
 			}
 		}
 
-		for (const rail of geo.upperRailing) {
+		geo.upperRailing.forEach((rail, index) => {
 			addBox(
 				root,
 				rail.size[0],
@@ -301,11 +343,15 @@ export const HouseBuilder = {
 				getPaletteMat(palette, rail.material),
 				true,
 				true,
+				undefined,
+				rail.rotY ?? 0,
+				rail.rot,
+				{ type: "railing", index },
 			);
-		}
+		});
 
-		// 6. Furnishings from house0_geometry.json
-		for (const f of geo.furnishings) {
+		// 6. Furnishings
+		geo.furnishings.forEach((f, index) => {
 			addBox(
 				root,
 				f.size[0],
@@ -317,12 +363,16 @@ export const HouseBuilder = {
 				getPaletteMat(palette, f.material),
 				true,
 				f.kind !== "rug",
+				undefined,
+				f.rotY ?? 0,
+				f.rot,
+				{ type: "furnishing", index },
 			);
-		}
+		});
 
 		// 7. Recommended Chalk/Blueprint Mounting Rings
 		const ringGeo = new THREE.RingGeometry(0.075, 0.098, 24);
-		for (const slot of HouseLayout.getRecommendedMountSlots()) {
+		for (const slot of bundle.meta.recommendedSlots) {
 			const ringMat = new THREE.MeshBasicMaterial({
 				color: 0xf59e0b,
 				side: THREE.DoubleSide,

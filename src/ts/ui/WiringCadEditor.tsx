@@ -83,6 +83,14 @@ function getFixtureShortName(fx: ElectricalCatalogTypes.PlacedFixture | undefine
 		const def = ElectricalCatalog.SWITCHES[fx.subType as ElectricalCatalogTypes.SwitchTypeId];
 		return `${def?.codeName ?? fx.subType} (${fx.room})`;
 	}
+	if (fx.kind === "outlet") {
+		const def = ElectricalCatalog.OUTLETS[fx.subType as ElectricalCatalogTypes.OutletTypeId];
+		return `${def?.name ?? fx.subType} (${fx.room})`;
+	}
+	if (fx.kind === "appliance") {
+		const def = ElectricalCatalog.APPLIANCES[fx.subType as ElectricalCatalogTypes.ApplianceTypeId];
+		return `${def?.name ?? fx.subType} (${fx.room})`;
+	}
 	const def = ElectricalCatalog.LAMP_BASES[fx.subType as ElectricalCatalogTypes.LampBaseTypeId];
 	return `${def?.name ?? fx.subType} (${fx.room})`;
 }
@@ -126,7 +134,11 @@ export const WiringCadEditor: React.FC<WiringCadEditorProps> = ({
 			? "Main Breaker Distribution Panel"
 			: fixture.kind === "switch"
 				? ElectricalCatalog.SWITCHES[fixture.subType as ElectricalCatalogTypes.SwitchTypeId]?.name ?? fixture.subType
-				: ElectricalCatalog.LAMP_BASES[fixture.subType as ElectricalCatalogTypes.LampBaseTypeId]?.name ?? fixture.subType;
+				: fixture.kind === "outlet"
+					? ElectricalCatalog.OUTLETS[fixture.subType as ElectricalCatalogTypes.OutletTypeId]?.name ?? fixture.subType
+					: fixture.kind === "appliance"
+						? ElectricalCatalog.APPLIANCES[fixture.subType as ElectricalCatalogTypes.ApplianceTypeId]?.name ?? fixture.subType
+						: ElectricalCatalog.LAMP_BASES[fixture.subType as ElectricalCatalogTypes.LampBaseTypeId]?.name ?? fixture.subType;
 
 	const activePreset = WireColorConventions.getPreset(wireColorConvention);
 
@@ -720,6 +732,30 @@ export const WiringCadEditor: React.FC<WiringCadEditorProps> = ({
 									fontFamily="monospace"
 								>
 									MECHANICAL SWITCH CONTACTS INSIDE HOUSING
+								</text>
+							)}
+							{fixture.kind === "outlet" && (
+								<text
+									x="755"
+									y={layout.blockTop + layout.blockHeight - 16}
+									textAnchor="middle"
+									fill="#64748b"
+									fontSize="10.5"
+									fontFamily="monospace"
+								>
+									230V SCHUKO RECEPTACLE · PE BONDED TO EARTH CLIPS
+								</text>
+							)}
+							{fixture.kind === "appliance" && (
+								<text
+									x="755"
+									y={layout.blockTop + layout.blockHeight - 16}
+									textAnchor="middle"
+									fill="#f59e0b"
+									fontSize="10.5"
+									fontFamily="monospace"
+								>
+									HIGH-LOAD RESISTIVE ELEMENT · METAL CHASSIS REQUIRES PE EARTH
 								</text>
 							)}
 

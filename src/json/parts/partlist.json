@@ -11,6 +11,10 @@
 		"coiled_cord/coiled_cord.part.json",
 		"basic_cord/basic_cord.part.json",
 		"chain_rustic/chain_rustic.part.json",
+		"outlet_single/outlet_single.part.json",
+		"outlet_double/outlet_double.part.json",
+		"radiator_electric/radiator_electric.part.json",
+		"boiler_water/boiler_water.part.json",
 		"incandescent_60/incandescent_60.part.json",
 		"incandescent_100/incandescent_100.part.json",
 		"incandescent_200/incandescent_200.part.json",
@@ -18,3 +22,4 @@
 		"mercury_23/mercury_23.part.json"
 	]
 }
+

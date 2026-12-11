@@ -1,0 +1,18 @@
+{
+	"id": "outlet_double",
+	"kind": "outlet",
+	"name": "Twin Grounded Outlet (2x 230V)",
+	"codeName": "Twin Schuko 16A",
+	"description": "Double 230V AC wall outlet box for heavy kitchen counters or workshop benches. Includes L, N, and PE terminals.",
+	"price": 28,
+	"lidName": "Twin Outlet Faceplate",
+	"ratedAmps": 16,
+	"isConductiveChassis": false,
+	"terminals": [
+		{ "id": "L", "label": "L (Live Bus)", "roleHint": "live", "uiX": 95, "uiY": 110 },
+		{ "id": "N", "label": "N (Neutral Bus)", "roleHint": "neutral", "uiX": 265, "uiY": 110 },
+		{ "id": "PE", "label": "PE (Earth Bus)", "roleHint": "earth", "uiX": 180, "uiY": 182 }
+	],
+	"geometryFile": "outlet_double_geometry.json"
+}
+
