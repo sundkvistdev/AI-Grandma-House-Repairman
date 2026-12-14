@@ -19,7 +19,12 @@
 		"incandescent_100/incandescent_100.part.json",
 		"incandescent_200/incandescent_200.part.json",
 		"led_9/led_9.part.json",
-		"mercury_23/mercury_23.part.json"
+		"mercury_23/mercury_23.part.json",
+		"pine_tree/pine_tree.part.json",
+		"street_light/street_light.part.json",
+		"mailbox_post/mailbox_post.part.json",
+		"utility_meter_box/utility_meter_box.part.json",
+		"garden_bench/garden_bench.part.json"
 	]
 }
 

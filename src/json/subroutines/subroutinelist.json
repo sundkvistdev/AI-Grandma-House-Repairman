@@ -1,6 +1,16 @@
 {
 	"subroutines": [
 		"sample_door_toggle.routine.json",
-		"safety_notice.routine.json"
+		"safety_notice.routine.json",
+		"interact_front_door.routine.json",
+		"interact_street_light.routine.json",
+		"interact_utility_meter.routine.json",
+		"interact_mailbox.routine.json",
+		"interact_garden_bench.routine.json",
+		"interact_pine_tree.routine.json",
+		"on_shift_start.routine.json",
+		"on_short_circuit.routine.json",
+		"on_breaker_toggle.routine.json",
+		"on_task_completed.routine.json"
 	]
 }

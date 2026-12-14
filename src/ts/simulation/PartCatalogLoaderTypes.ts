@@ -1,5 +1,6 @@
 import { ElectricalCatalogTypes } from "./ElectricalCatalogTypes";
 import { EditorCoreTypes } from "../editor/EditorCoreTypes";
+import { MeshModelerTypes } from "../modeling/MeshModelerTypes";
 
 export namespace PartCatalogLoaderTypes {
 	export type GeometryElementRole = "base" | "cover" | "leftRocker" | "rightRocker" | "heatIndicator";
@@ -7,11 +8,14 @@ export namespace PartCatalogLoaderTypes {
 	export type GeometryShapeKind =
 		| "box"
 		| "cylinder"
+		| "cone"
+		| "wedge"
 		| "lathe"
 		| "torus"
 		| "dome"
 		| "helix"
-		| "chain";
+		| "chain"
+		| "baked_obj";
 
 	export type SubpartTemplateKind =
 		| "empty"
@@ -111,9 +115,11 @@ export namespace PartCatalogLoaderTypes {
 		shape: GeometryShapeKind;
 		material: string;
 		roughness?: number;
+		metalness?: number;
 		pos?: [number, number, number];
 		rot?: [number, number, number];
 		rotDeg?: [number, number, number];
+		scale?: [number, number, number];
 		size?: [number, number, number];
 		radiusTop?: number;
 		radiusBottom?: number;
@@ -134,12 +140,18 @@ export namespace PartCatalogLoaderTypes {
 		links?: number;
 		stepZ?: number;
 		renderOrder?: number;
+		castShadow?: boolean;
+		receiveShadow?: boolean;
+		/** Optional Wavefront OBJ text baked from mesh modeler / CSG */
+		objData?: string;
+		/** Optional procedural CSG boolean steps baked at startup */
+		csgRecipe?: MeshModelerTypes.CsgRecipeStep[];
 	}
 
 	export interface FixtureGeometryDefinition {
 		layers?: EditorCoreTypes.EditorLayerDef[];
 		hitboxSize: [number, number, number];
-		terminalPostMode: "busbar" | "ring" | "linear";
+		terminalPostMode: "busbar" | "ring" | "linear" | "none";
 		socketZ?: number;
 		bulbOffsetZ?: number;
 		lightOffsetZ?: number;
@@ -155,9 +167,19 @@ export namespace PartCatalogLoaderTypes {
 		globeOffsetZ: number;
 	}
 
+	export interface PropCatalogItem {
+		id: string;
+		name: string;
+		codeName?: string;
+		description: string;
+		price: number;
+		category?: "exterior" | "interior" | "utility" | "foliage";
+		interactable?: PartInteractableConfig;
+	}
+
 	export interface PartMetadataFile {
 		id: string;
-		kind: "breaker" | "switch" | "lamp_base" | "bulb" | "outlet" | "appliance";
+		kind: "breaker" | "switch" | "lamp_base" | "bulb" | "outlet" | "appliance" | "prop";
 		name: string;
 		codeName?: string;
 		description: string;
@@ -168,7 +190,7 @@ export namespace PartCatalogLoaderTypes {
 		isConductiveChassis?: boolean;
 		mountSurface?: "ceiling" | "wall_or_ceiling";
 		terminals?: ElectricalCatalogTypes.TerminalDef[];
-		category?: "fragile" | "durable" | "hazardous";
+		category?: "fragile" | "durable" | "hazardous" | "exterior" | "interior" | "utility" | "foliage";
 		watts?: number;
 		ratedAmps?: number;
 		colorHex?: string;
@@ -194,5 +216,7 @@ export namespace PartCatalogLoaderTypes {
 		applianceGeometries: Record<string, FixtureGeometryDefinition>;
 		bulbs: Record<string, ElectricalCatalogTypes.BulbCatalogItem>;
 		bulbGeometries: Record<string, BulbGeometryDefinition>;
+		props: Record<string, PropCatalogItem>;
+		propGeometries: Record<string, FixtureGeometryDefinition>;
 	}
 }

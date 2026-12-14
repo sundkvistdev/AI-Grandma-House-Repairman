@@ -1,0 +1,77 @@
+{
+	"hitboxSize": [1.55, 0.92, 0.65],
+	"terminalPostMode": "none",
+	"colliders": [
+		{
+			"id": "bench_col",
+			"label": "Garden Bench Collider",
+			"enabled": true,
+			"pos": [0, 0.45, 0],
+			"size": [1.54, 0.9, 0.62]
+		}
+	],
+	"elements": [
+		{
+			"id": "leg_frame_left",
+			"label": "Cast Frame Left",
+			"role": "base",
+			"shape": "box",
+			"material": "ironRustic",
+			"pos": [-0.66, 0.28, 0],
+			"size": [0.08, 0.56, 0.54],
+			"castShadow": true
+		},
+		{
+			"id": "leg_frame_right",
+			"label": "Cast Frame Right",
+			"role": "base",
+			"shape": "box",
+			"material": "ironRustic",
+			"pos": [0.66, 0.28, 0],
+			"size": [0.08, 0.56, 0.54],
+			"castShadow": true
+		},
+		{
+			"id": "seat_slat_front",
+			"label": "Oak Seat Slat Front",
+			"role": "base",
+			"shape": "box",
+			"material": "stairOak",
+			"pos": [0, 0.45, 0.14],
+			"size": [1.46, 0.05, 0.16],
+			"castShadow": true
+		},
+		{
+			"id": "seat_slat_back",
+			"label": "Oak Seat Slat Back",
+			"role": "base",
+			"shape": "box",
+			"material": "stairOak",
+			"pos": [0, 0.45, -0.06],
+			"size": [1.46, 0.05, 0.16],
+			"castShadow": true
+		},
+		{
+			"id": "backrest_rail_low",
+			"label": "Backrest Slat Lower",
+			"role": "base",
+			"shape": "box",
+			"material": "stairOak",
+			"pos": [0, 0.68, -0.22],
+			"rotDeg": [-12, 0, 0],
+			"size": [1.46, 0.12, 0.05],
+			"castShadow": true
+		},
+		{
+			"id": "backrest_rail_top",
+			"label": "Backrest Slat Upper",
+			"role": "base",
+			"shape": "box",
+			"material": "stairOak",
+			"pos": [0, 0.85, -0.255],
+			"rotDeg": [-12, 0, 0],
+			"size": [1.46, 0.14, 0.05],
+			"castShadow": true
+		}
+	]
+}

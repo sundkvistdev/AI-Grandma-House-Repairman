@@ -3,6 +3,7 @@ import { HouseLoaderTypes } from "./HouseLoaderTypes";
 import { MissionCatalogTypes } from "./MissionCatalogTypes";
 import { PartCatalogLoaderTypes } from "./PartCatalogLoaderTypes";
 import { RoutineSystemTypes } from "./RoutineSystemTypes";
+import { IndexedDbContentStore } from "../storage/IndexedDbContentStore";
 
 const CUSTOM_CONTENT_KEY = "ghr_developer_custom_content_v1";
 
@@ -13,49 +14,95 @@ function createEmptyBundle(): DeveloperContentStoreTypes.StoredCustomBundle {
 		houses: {},
 		missions: {},
 		routines: {},
+		bakedObjs: {},
+	};
+}
+
+function normalizeBundle(
+	raw: Partial<DeveloperContentStoreTypes.StoredCustomBundle> | null | undefined,
+): DeveloperContentStoreTypes.StoredCustomBundle {
+	return {
+		version: 1,
+		parts: raw?.parts ?? {},
+		houses: raw?.houses ?? {},
+		missions: raw?.missions ?? {},
+		routines: raw?.routines ?? {},
+		bakedObjs: raw?.bakedObjs ?? {},
 	};
 }
 
 let inMemoryOverride: DeveloperContentStoreTypes.StoredCustomBundle | null = null;
+
+function readLegacyLocalStorage(): DeveloperContentStoreTypes.StoredCustomBundle | null {
+	try {
+		if (typeof window !== "undefined" && window.localStorage) {
+			const raw = window.localStorage.getItem(CUSTOM_CONTENT_KEY);
+			if (raw) {
+				const parsed = JSON.parse(raw) as Partial<DeveloperContentStoreTypes.StoredCustomBundle>;
+				return normalizeBundle(parsed);
+			}
+		}
+	} catch {
+		// Fall back safely
+	}
+	return null;
+}
 
 export const DeveloperContentStore = {
 	loadBundle(): DeveloperContentStoreTypes.StoredCustomBundle {
 		if (inMemoryOverride) {
 			return inMemoryOverride;
 		}
-		try {
-			if (typeof window !== "undefined" && window.localStorage) {
-				const raw = window.localStorage.getItem(CUSTOM_CONTENT_KEY);
-				if (raw) {
-					const parsed = JSON.parse(raw) as Partial<DeveloperContentStoreTypes.StoredCustomBundle>;
-					return {
-						version: 1,
-						parts: parsed.parts ?? {},
-						houses: parsed.houses ?? {},
-						missions: parsed.missions ?? {},
-						routines: parsed.routines ?? {},
-					};
-				}
-			}
-		} catch {
-			// Fall back to empty bundle
+		const legacy = readLegacyLocalStorage();
+		if (legacy) {
+			inMemoryOverride = legacy;
+			return legacy;
 		}
 		return createEmptyBundle();
 	},
 
 	saveBundle(bundle: DeveloperContentStoreTypes.StoredCustomBundle): void {
-		inMemoryOverride = bundle;
+		const normalized = normalizeBundle(bundle);
+		inMemoryOverride = normalized;
+		// Primary persistent backing: IndexedDB (handles large baked OBJs without 5MB localStorage caps)
+		void IndexedDbContentStore.writeBundle(normalized);
+		// Lightweight sync mirror to localStorage when size fits comfortably (< 3.5MB)
 		try {
 			if (typeof window !== "undefined" && window.localStorage) {
-				window.localStorage.setItem(CUSTOM_CONTENT_KEY, JSON.stringify(bundle));
+				const serialized = JSON.stringify(normalized);
+				if (serialized.length < 3_500_000) {
+					window.localStorage.setItem(CUSTOM_CONTENT_KEY, serialized);
+				}
 			}
 		} catch {
-			// Ignore quota issues
+			// IndexedDB handles large bundles cleanly
 		}
 	},
 
+	async hydrateFromIndexedDb(): Promise<{ hydrated: boolean; hasContent: boolean }> {
+		const idbBundle = await IndexedDbContentStore.readBundle();
+		if (idbBundle) {
+			inMemoryOverride = normalizeBundle(idbBundle);
+			const summary = DeveloperContentStore.getSummary();
+			const hasContent =
+				summary.partCount + summary.houseCount + summary.missionCount + summary.routineCount > 0;
+			return { hydrated: true, hasContent };
+		}
+		// Migrate legacy localStorage bundle into IndexedDB on first load
+		const legacy = readLegacyLocalStorage();
+		if (legacy) {
+			inMemoryOverride = legacy;
+			await IndexedDbContentStore.writeBundle(legacy);
+			const summary = DeveloperContentStore.getSummary();
+			const hasContent =
+				summary.partCount + summary.houseCount + summary.missionCount + summary.routineCount > 0;
+			return { hydrated: true, hasContent };
+		}
+		return { hydrated: true, hasContent: false };
+	},
+
 	setInMemoryBundle(bundle: DeveloperContentStoreTypes.StoredCustomBundle | null): void {
-		inMemoryOverride = bundle;
+		inMemoryOverride = bundle ? normalizeBundle(bundle) : null;
 	},
 
 	saveCustomPart(
@@ -122,6 +169,15 @@ export const DeveloperContentStore = {
 		}
 	},
 
+	saveBakedObj(key: string, objData: string): void {
+		const bundle = DeveloperContentStore.loadBundle();
+		if (!bundle.bakedObjs) {
+			bundle.bakedObjs = {};
+		}
+		bundle.bakedObjs[key] = objData;
+		DeveloperContentStore.saveBundle(bundle);
+	},
+
 	getSummary(): DeveloperContentStoreTypes.ExportSummary {
 		const b = DeveloperContentStore.loadBundle();
 		return {
@@ -129,11 +185,13 @@ export const DeveloperContentStore = {
 			houseCount: Object.keys(b.houses).length,
 			missionCount: Object.keys(b.missions).length,
 			routineCount: Object.keys(b.routines ?? {}).length,
+			bakedObjCount: Object.keys(b.bakedObjs ?? {}).length,
 		};
 	},
 
 	clearAllCustomContent(): void {
 		inMemoryOverride = createEmptyBundle();
+		void IndexedDbContentStore.clearBundle();
 		try {
 			if (typeof window !== "undefined" && window.localStorage) {
 				window.localStorage.removeItem(CUSTOM_CONTENT_KEY);

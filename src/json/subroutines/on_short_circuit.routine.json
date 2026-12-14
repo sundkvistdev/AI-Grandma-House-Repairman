@@ -1,0 +1,26 @@
+{
+	"id": "on_short_circuit",
+	"name": "Short Circuit Protection Event",
+	"description": "Reads solver amps on fault trip and alerts the electrician via RoutineSystem.",
+	"steps": [
+		{
+			"type": "read_solver",
+			"query": "total_amps",
+			"storeSignal": "fault_amps"
+		},
+		{
+			"type": "read_solver",
+			"query": "mains_on",
+			"storeSignal": "mains_on"
+		},
+		{
+			"type": "play_sound",
+			"soundId": "spark"
+		},
+		{
+			"type": "hint",
+			"message": "PROTECTION TRIP! Short circuit detected ({{fault_amps}} A peak). Inspect wiring before re-arming!",
+			"timeoutSec": 5.0
+		}
+	]
+}

@@ -1,0 +1,22 @@
+{
+	"id": "interact_garden_bench",
+	"name": "Porch Bench Work Log",
+	"description": "Reads progress and budget status when inspecting the front porch bench.",
+	"steps": [
+		{
+			"type": "read_solver",
+			"query": "tasks_completed",
+			"storeSignal": "completed_tasks"
+		},
+		{
+			"type": "read_solver",
+			"query": "player_cash",
+			"storeSignal": "cash_balance"
+		},
+		{
+			"type": "hint",
+			"message": "Field Log: {{completed_tasks}} task(s) verified · Petty cash: ${{cash_balance}}.",
+			"timeoutSec": 4.0
+		}
+	]
+}

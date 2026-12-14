@@ -1,0 +1,47 @@
+{
+	"id": "interact_front_door",
+	"name": "Front Door Toggle",
+	"description": "Swings the exterior front door open or shut and updates front door collision.",
+	"steps": [
+		{
+			"type": "toggle_signal",
+			"signal": "front_door_open"
+		},
+		{
+			"type": "play_sound",
+			"soundId": "door"
+		},
+		{
+			"type": "if",
+			"signal": "front_door_open",
+			"operator": "==",
+			"operand": true,
+			"thenSteps": [
+				{
+					"type": "rotate_object",
+					"targetId": "frontDoor",
+					"rotDeg": [0, -82, 0],
+					"mode": "set"
+				},
+				{
+					"type": "hint",
+					"message": "Front door opened — watch your step on the icy porch.",
+					"timeoutSec": 2.6
+				}
+			],
+			"elseSteps": [
+				{
+					"type": "rotate_object",
+					"targetId": "frontDoor",
+					"rotDeg": [0, 0, 0],
+					"mode": "set"
+				},
+				{
+					"type": "hint",
+					"message": "Front door latched shut.",
+					"timeoutSec": 2.2
+				}
+			]
+		}
+	]
+}

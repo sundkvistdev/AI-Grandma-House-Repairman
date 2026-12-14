@@ -18,6 +18,7 @@ export namespace DeveloperContentStoreTypes {
 		houses: Record<string, HouseLoaderTypes.LoadedHouseBundle>;
 		missions: Record<string, MissionCatalogTypes.MissionDefinition>;
 		routines?: Record<string, RoutineSystemTypes.SubroutineDefinition>;
+		bakedObjs?: Record<string, string>;
 	}
 
 	export interface ExportSummary {
@@ -25,5 +26,6 @@ export namespace DeveloperContentStoreTypes {
 		houseCount: number;
 		missionCount: number;
 		routineCount: number;
+		bakedObjCount?: number;
 	}
 }

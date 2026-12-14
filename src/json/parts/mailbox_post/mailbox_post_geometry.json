@@ -1,0 +1,76 @@
+{
+	"hitboxSize": [0.46, 1.35, 0.62],
+	"terminalPostMode": "none",
+	"colliders": [
+		{
+			"id": "mailbox_col",
+			"label": "Mailbox Collider",
+			"enabled": true,
+			"pos": [0, 0.68, 0],
+			"size": [0.42, 1.35, 0.56]
+		}
+	],
+	"elements": [
+		{
+			"id": "cedar_post",
+			"label": "Cedar Support Post",
+			"role": "base",
+			"shape": "box",
+			"material": "trimWood",
+			"pos": [0, 0.54, 0],
+			"size": [0.12, 1.08, 0.12],
+			"castShadow": true
+		},
+		{
+			"id": "brace_wedge",
+			"label": "Support Knee Brace",
+			"role": "base",
+			"shape": "wedge",
+			"material": "trimWood",
+			"pos": [0, 0.96, 0.12],
+			"size": [0.1, 0.18, 0.18],
+			"castShadow": true
+		},
+		{
+			"id": "mailbox_shell",
+			"label": "CSG Curved & Hollowed Mailbox",
+			"role": "base",
+			"shape": "box",
+			"material": "steelBrushed",
+			"pos": [0, 1.18, 0.05],
+			"size": [0.24, 0.18, 0.48],
+			"csgRecipe": [
+				{
+					"op": "union",
+					"operand": {
+						"kind": "cylinder",
+						"pos": [0, 0.08, 0],
+						"rotDeg": [90, 0, 0],
+						"radiusTop": 0.12,
+						"radiusBottom": 0.12,
+						"height": 0.48,
+						"segments": 10
+					}
+				},
+				{
+					"op": "subtract",
+					"operand": {
+						"kind": "box",
+						"pos": [0, 0.02, 0.05],
+						"size": [0.18, 0.16, 0.44]
+					}
+				}
+			],
+			"castShadow": true
+		},
+		{
+			"id": "mail_flag",
+			"label": "Red Mail Flag",
+			"role": "base",
+			"shape": "box",
+			"material": "#dc2626",
+			"pos": [0.135, 1.24, 0.08],
+			"size": [0.02, 0.18, 0.05]
+		}
+	]
+}

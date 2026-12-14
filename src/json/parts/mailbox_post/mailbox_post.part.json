@@ -1,0 +1,16 @@
+{
+	"id": "mailbox_post",
+	"kind": "prop",
+	"name": "Rural Post Mailbox",
+	"codeName": "PROP-MAILBOX",
+	"description": "CSG-carved steel mailbox on a cedar post with red signal flag and routine message trigger.",
+	"price": 75,
+	"category": "exterior",
+	"interactable": {
+		"enabled": true,
+		"label": "Mailbox (Check Mail)",
+		"outlineColor": "#93c5fd",
+		"routineId": "interact_mailbox"
+	},
+	"geometryFile": "mailbox_post_geometry.json"
+}

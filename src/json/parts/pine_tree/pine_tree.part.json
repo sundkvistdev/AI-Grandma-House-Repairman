@@ -1,0 +1,16 @@
+{
+	"id": "pine_tree",
+	"kind": "prop",
+	"name": "Nordic Pine Tree",
+	"codeName": "PROP-TREE-PINE",
+	"description": "Multi-tiered exterior pine tree with bark trunk collider and wind-rustle interaction.",
+	"price": 120,
+	"category": "foliage",
+	"interactable": {
+		"enabled": true,
+		"label": "Pine Tree (Inspect)",
+		"outlineColor": "#a7f3d0",
+		"routineId": "interact_pine_tree"
+	},
+	"geometryFile": "pine_tree_geometry.json"
+}

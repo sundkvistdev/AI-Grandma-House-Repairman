@@ -1,0 +1,16 @@
+{
+	"id": "utility_meter_box",
+	"kind": "prop",
+	"name": "Mains Utility Meter Cabinet",
+	"codeName": "PROP-METER-EXT",
+	"description": "CSG-recessed exterior mains meter enclosure connected to the electrical solver telemetry routine.",
+	"price": 185,
+	"category": "utility",
+	"interactable": {
+		"enabled": true,
+		"label": "Utility Meter (Read Solver Telemetry)",
+		"outlineColor": "#34d399",
+		"routineId": "interact_utility_meter"
+	},
+	"geometryFile": "utility_meter_box_geometry.json"
+}

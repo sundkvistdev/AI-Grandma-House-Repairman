@@ -89,7 +89,7 @@ function registerPartIntoRegistry(
 		registry.bulbs[meta.id] = {
 			id: meta.id as ElectricalCatalogTypes.BulbTypeId,
 			name: meta.name,
-			category: meta.category ?? "fragile",
+			category: (meta.category as "fragile" | "durable" | "hazardous") ?? "fragile",
 			description: meta.description,
 			watts: meta.watts ?? 60,
 			price: meta.price,
@@ -99,6 +99,25 @@ function registerPartIntoRegistry(
 		};
 		if (rawGeo) {
 			registry.bulbGeometries[meta.id] = rawGeo as PartCatalogLoaderTypes.BulbGeometryDefinition;
+		}
+	} else if (meta.kind === "prop") {
+		registry.props[meta.id] = {
+			id: meta.id,
+			name: meta.name,
+			codeName: meta.codeName ?? meta.name,
+			description: meta.description,
+			price: meta.price,
+			category:
+				meta.category === "exterior" ||
+				meta.category === "interior" ||
+				meta.category === "utility" ||
+				meta.category === "foliage"
+					? meta.category
+					: "exterior",
+			interactable: meta.interactable,
+		};
+		if (rawGeo) {
+			registry.propGeometries[meta.id] = rawGeo as PartCatalogLoaderTypes.FixtureGeometryDefinition;
 		}
 	}
 }
@@ -126,6 +145,8 @@ export const PartCatalogLoader = {
 			applianceGeometries: {},
 			bulbs: {},
 			bulbGeometries: {},
+			props: {},
+			propGeometries: {},
 		};
 
 		for (const partRelPath of scanList) {

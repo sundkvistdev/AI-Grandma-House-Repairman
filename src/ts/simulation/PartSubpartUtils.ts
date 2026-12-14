@@ -1,3 +1,4 @@
+import { HouseLoaderTypes } from "./HouseLoaderTypes";
 import { PartCatalogLoaderTypes } from "./PartCatalogLoaderTypes";
 import { RotationDegreesUtils } from "./RotationDegreesUtils";
 
@@ -99,6 +100,65 @@ export const PartSubpartUtils = {
 		});
 
 		return out;
+	},
+
+	collectPropColliders(
+		geo: PartCatalogLoaderTypes.FixtureGeometryDefinition | null | undefined,
+		prop: HouseLoaderTypes.HousePropPlacementDef,
+	): Array<{
+		id: string;
+		label: string;
+		minX: number;
+		maxX: number;
+		minY: number;
+		maxY: number;
+		minZ: number;
+		maxZ: number;
+		rotDeg: [number, number, number];
+		rotY: number;
+		sourceElementId: string;
+	}> {
+		if (!geo || prop.colliderEnabled === false) return [];
+		const partCols = PartSubpartUtils.collectPartColliderComponents(geo);
+		if (partCols.length === 0) return [];
+
+		const sx = prop.scale?.[0] ?? 1;
+		const sy = prop.scale?.[1] ?? 1;
+		const sz = prop.scale?.[2] ?? 1;
+		const propRotDeg = RotationDegreesUtils.resolveEulerDegrees(prop.rotDeg);
+		const yawRad = RotationDegreesUtils.degToRad(propRotDeg[1]);
+		const cosY = Math.cos(yawRad);
+		const sinY = Math.sin(yawRad);
+
+		return partCols.map((pc) => {
+			const lx = pc.pos[0] * sx;
+			const ly = pc.pos[1] * sy;
+			const lz = pc.pos[2] * sz;
+			const wx = prop.pos[0] + (lx * cosY + lz * sinY);
+			const wy = prop.pos[1] + ly;
+			const wz = prop.pos[2] + (-lx * sinY + lz * cosY);
+			const hx = Math.max(0.04, pc.size[0] * sx * 0.5);
+			const hy = Math.max(0.04, pc.size[1] * sy * 0.5);
+			const hz = Math.max(0.04, pc.size[2] * sz * 0.5);
+			const combinedRotDeg: [number, number, number] = [
+				propRotDeg[0] + pc.rotDeg[0],
+				propRotDeg[1] + pc.rotDeg[1],
+				propRotDeg[2] + pc.rotDeg[2],
+			];
+			return {
+				id: `prop_col_${prop.id}_${pc.id}`,
+				label: prop.label ?? prop.partId,
+				minX: Number((wx - hx).toFixed(3)),
+				maxX: Number((wx + hx).toFixed(3)),
+				minY: Number((wy - hy).toFixed(3)),
+				maxY: Number((wy + hy).toFixed(3)),
+				minZ: Number((wz - hz).toFixed(3)),
+				maxZ: Number((wz + hz).toFixed(3)),
+				rotDeg: combinedRotDeg,
+				rotY: RotationDegreesUtils.degToRad(combinedRotDeg[1]),
+				sourceElementId: prop.id,
+			};
+		});
 	},
 
 	extractPartInteractableInfo(

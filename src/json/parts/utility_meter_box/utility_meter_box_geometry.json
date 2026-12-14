@@ -1,0 +1,71 @@
+{
+	"hitboxSize": [0.42, 0.56, 0.24],
+	"terminalPostMode": "none",
+	"colliders": [
+		{
+			"id": "meter_col",
+			"label": "Meter Box Collider",
+			"enabled": true,
+			"pos": [0, 0, 0.08],
+			"size": [0.4, 0.54, 0.22]
+		}
+	],
+	"elements": [
+		{
+			"id": "cabinet_carved",
+			"label": "Carved Steel Enclosure (CSG)",
+			"role": "base",
+			"shape": "box",
+			"material": "steelBrushed",
+			"pos": [0, 0, 0.09],
+			"size": [0.38, 0.52, 0.18],
+			"csgRecipe": [
+				{
+					"op": "subtract",
+					"operand": {
+						"kind": "box",
+						"pos": [0, 0.04, 0.06],
+						"size": [0.24, 0.22, 0.1]
+					}
+				}
+			],
+			"castShadow": true
+		},
+		{
+			"id": "meter_dial_face",
+			"label": "Meter Dial Faceplate",
+			"role": "base",
+			"shape": "box",
+			"material": "#1e293b",
+			"pos": [0, 0.04, 0.11],
+			"size": [0.22, 0.2, 0.02]
+		},
+		{
+			"id": "conduit_pipe",
+			"label": "Grounding Conduit",
+			"role": "base",
+			"shape": "cylinder",
+			"material": "ironRustic",
+			"pos": [0, -0.75, 0.04],
+			"radiusTop": 0.026,
+			"radiusBottom": 0.026,
+			"height": 1.1
+		}
+	],
+	"subparts": [
+		{
+			"id": "meter_status_led",
+			"label": "Telemetry Active LED",
+			"type": "subpart",
+			"template": "indicator_bulb",
+			"pos": [0.09, -0.14, 0.185],
+			"signalBindingIn": "mains_on",
+			"templateArgs": {
+				"radius": 0.015,
+				"offColor": "#7f1d1d",
+				"onColor": "#22c55e",
+				"emissiveIntensity": 2.2
+			}
+		}
+	]
+}

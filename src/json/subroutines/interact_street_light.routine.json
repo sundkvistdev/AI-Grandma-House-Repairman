@@ -1,0 +1,47 @@
+{
+	"id": "interact_street_light",
+	"name": "Street Lamp Service Switch",
+	"description": "Toggles the exterior cast-iron street lamp mantle and point illumination.",
+	"steps": [
+		{
+			"type": "toggle_signal",
+			"signal": "street_light_on"
+		},
+		{
+			"type": "play_sound",
+			"soundId": "click"
+		},
+		{
+			"type": "if",
+			"signal": "street_light_on",
+			"operator": "==",
+			"operand": true,
+			"thenSteps": [
+				{
+					"type": "set_subpart_signal",
+					"targetId": "prop_street_light",
+					"signal": "street_light_on",
+					"value": true
+				},
+				{
+					"type": "hint",
+					"message": "Street Lamp energized (120W sodium mantle lit).",
+					"timeoutSec": 2.5
+				}
+			],
+			"elseSteps": [
+				{
+					"type": "set_subpart_signal",
+					"targetId": "prop_street_light",
+					"signal": "street_light_on",
+					"value": false
+				},
+				{
+					"type": "hint",
+					"message": "Street Lamp isolated OFF at pole cutout.",
+					"timeoutSec": 2.5
+				}
+			]
+		}
+	]
+}

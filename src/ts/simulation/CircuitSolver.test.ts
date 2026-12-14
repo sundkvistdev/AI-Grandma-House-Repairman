@@ -925,7 +925,7 @@ test("HouseLayout resolves rotated OBB rooms, element collider components, and n
 
 	// Element collider component adds to wall/furnishing colliders
 	const allCols = HouseLayout.getWallColliders();
-	assert.ok(allCols.some((c) => c.id === "desk_with_comp_comp"));
+	assert.ok(allCols.some((c) => c.id === "comp_col_desk_with_comp"));
 
 	// Verify nested "empty" pivot + "collider" subpart + "interactable" metadata extraction
 	DeveloperContentStore.clearAllCustomContent();
@@ -977,7 +977,8 @@ test("HouseLayout resolves rotated OBB rooms, element collider components, and n
 	);
 	ElectricalCatalog.reloadRegistry();
 
-	const meta = ElectricalCatalog.PART_REGISTRY.appliances.nested_pivot_unit;
+	const meta = ElectricalCatalog.PART_REGISTRY.partMetas?.nested_pivot_unit;
+	assert.ok(meta, "Expected partMetas.nested_pivot_unit to exist");
 	const geo = ElectricalCatalog.PART_REGISTRY.applianceGeometries.nested_pivot_unit;
 	const cols = PartSubpartUtils.collectPartColliderComponents(geo);
 	assert.equal(cols.length, 2);
@@ -1017,23 +1018,23 @@ test("RoutineSystem executes JSON subroutines: rotate_object (degrees), if, call
 	assert.ok(rs.listRoutines().some((r) => r.id === "sample_door_toggle"));
 	assert.ok(rs.listRoutines().some((r) => r.id === "safety_notice"));
 
-	// First execution: door_open undefined/false -> opens to [0, 90, 0] and emits hint
+	// First execution: sample_door_open undefined/false -> opens to [0, 85, 0] and emits hint
 	const res1 = rs.executeRoutine("sample_door_toggle");
 	assert.equal(res1.ok, true);
-	assert.equal(rs.getSignal("door_open"), true);
+	assert.equal(rs.getSignal("sample_door_open"), true);
 	assert.deepEqual(rotated[rotated.length - 1], {
-		targetId: "front_door",
-		rotDeg: [0, 90, 0],
+		targetId: "door_pivot",
+		rotDeg: [0, 85, 0],
 		mode: "set",
 	});
-	assert.ok(hints.some((h) => h.timeoutSec === 2.5));
+	assert.ok(hints.some((h) => h.timeoutSec === 3.0));
 
-	// Second execution: door_open == true -> closes back to [0, 0, 0]
+	// Second execution: sample_door_open == true -> closes back to [0, 0, 0]
 	const res2 = rs.executeRoutine("sample_door_toggle");
 	assert.equal(res2.ok, true);
-	assert.equal(rs.getSignal("door_open"), false);
+	assert.equal(rs.getSignal("sample_door_open"), false);
 	assert.deepEqual(rotated[rotated.length - 1], {
-		targetId: "front_door",
+		targetId: "door_pivot",
 		rotDeg: [0, 0, 0],
 		mode: "set",
 	});
@@ -1042,8 +1043,8 @@ test("RoutineSystem executes JSON subroutines: rotate_object (degrees), if, call
 	const resNotice = rs.executeRoutine("safety_notice");
 	assert.equal(resNotice.ok, true);
 	assert.equal(contextMessages.length, 1);
-	assert.equal(contextMessages[0].title, "Workshop Procedure");
-	assert.ok(hints.some((h) => h.timeoutSec === 3.5));
+	assert.equal(contextMessages[0].title, "Apprentice Safety Briefing");
+	assert.ok(hints.some((h) => h.timeoutSec === 4.0));
 });
 
 

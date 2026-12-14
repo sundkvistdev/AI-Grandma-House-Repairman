@@ -53,7 +53,7 @@ export const EditorLayerUtils = {
 	defaultHouseLayerForCategory(category: string): string {
 		if (category === "walls" || category === "ceilingsAndFloors") return "structure";
 		if (category === "windows" || category === "upperRailing") return "openings";
-		if (category === "furnishings") return "furnishings";
+		if (category === "furnishings" || category === "props") return "furnishings";
 		if (category === "colliders") return "colliders";
 		return "slots";
 	},

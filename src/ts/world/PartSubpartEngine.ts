@@ -124,6 +124,9 @@ export const PartSubpartEngine = {
 				if (pathIndices.length === 1) {
 					m.userData.partSubIndex = pathIndices[0];
 				}
+				if (node.id) {
+					m.userData.routineTargetId = node.id;
+				}
 				if (nodeGroup.userData.interactable) {
 					m.userData.interactable = true;
 					m.userData.interactLabel = nodeGroup.userData.interactLabel;

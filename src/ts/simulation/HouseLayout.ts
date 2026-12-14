@@ -55,10 +55,11 @@ function resolveColliderPush2D(
 		return { hit: true, outX: px, outZ: box.maxZ + r };
 	}
 
-	const cosR = Math.cos(-rot);
-	const sinR = Math.sin(-rot);
+	const cosR = Math.cos(rot);
+	const sinR = Math.sin(rot);
 	const dx = px - cx;
 	const dz = pz - cz;
+	// Inverse of Three.js +Y rotation matrix: local = R_y(-rot) * world_delta
 	const lx = dx * cosR - dz * sinR;
 	const lz = dx * sinR + dz * cosR;
 
@@ -76,12 +77,11 @@ function resolveColliderPush2D(
 		adjLz = lz >= 0 ? hz + r : -(hz + r);
 	}
 
-	const invCos = Math.cos(rot);
-	const invSin = Math.sin(rot);
+	// Forward Three.js +Y rotation matrix: world = R_y(+rot) * local
 	return {
 		hit: true,
-		outX: cx + (adjLx * invCos - adjLz * invSin),
-		outZ: cz + (adjLx * invSin + adjLz * invCos),
+		outX: cx + (adjLx * cosR + adjLz * sinR),
+		outZ: cz + (-adjLx * sinR + adjLz * cosR),
 	};
 }
 
@@ -168,8 +168,8 @@ export const HouseLayout = {
 				const hz = (room.maxZ - room.minZ) * 0.5;
 				const dx = pos.x - cx;
 				const dz = pos.z - cz;
-				const cosR = Math.cos(-rotY);
-				const sinR = Math.sin(-rotY);
+				const cosR = Math.cos(rotY);
+				const sinR = Math.sin(rotY);
 				const lx = dx * cosR - dz * sinR;
 				const lz = dx * sinR + dz * cosR;
 				if (
@@ -250,6 +250,15 @@ export const HouseLayout = {
 		collectFromList(geo.ceilingsAndFloors, "floor");
 		collectFromList(geo.upperRailing, "rail");
 		collectFromList(geo.furnishings, "furn");
+
+		for (const prop of geo.props ?? []) {
+			if (prop.colliderEnabled === false || coveredSourceIds.has(prop.id)) continue;
+			const propGeo = ElectricalCatalog.getGeometryForProp(prop.partId);
+			const propCols = PartSubpartUtils.collectPropColliders(propGeo, prop);
+			for (const pc of propCols) {
+				extra.push({ ...pc, enabled: true });
+			}
+		}
 
 		return extra.length > 0 ? [...baseColliders, ...extra] : baseColliders;
 	},

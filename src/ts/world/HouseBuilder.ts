@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { HouseLayout } from "../simulation/HouseLayout";
 import { HouseLoaderTypes } from "../simulation/HouseLoaderTypes";
 import { RotationDegreesUtils } from "../simulation/RotationDegreesUtils";
+import { FixtureMeshes, PropVisualHandle } from "./FixtureMeshes";
 import { HouseMaterialPalette } from "./HouseMaterials";
 
 export interface HouseBuildResult {
@@ -10,6 +11,7 @@ export interface HouseBuildResult {
 	interactableHouseMeshes: THREE.Object3D[];
 	slotRings: Map<string, THREE.Mesh>;
 	frontDoorPivot: THREE.Group;
+	propHandles: PropVisualHandle[];
 }
 
 function getPaletteMat(palette: HouseMaterialPalette, name: string): THREE.Material {
@@ -142,15 +144,17 @@ export const HouseBuilder = {
 	build(
 		palette: HouseMaterialPalette,
 		bundleOverride?: HouseLoaderTypes.LoadedHouseBundle,
+		allowPropLights = true,
 	): HouseBuildResult {
 		const root = new THREE.Group();
 		const surfaceMeshes: THREE.Mesh[] = [];
 		const interactableHouseMeshes: THREE.Object3D[] = [];
+		const propHandles: PropVisualHandle[] = [];
 		const slotRings = new Map<string, THREE.Mesh>();
 		const bundle = bundleOverride ?? HouseLayout.getHouseBundle();
 		const geo = bundle.geometry;
 
-		// 1. Exterior 3 AM Night Lawn & Porch Path + Streetlamp
+		// 1. Exterior Night Lawn & Porch Path (Trees, streetlight & props are real modular parts in geo.props)
 		const lawnFront = new THREE.Mesh(new THREE.PlaneGeometry(60, 26), palette.nightLawn);
 		lawnFront.rotation.x = -Math.PI / 2;
 		lawnFront.position.set(0, -0.05, 16.0);
@@ -183,43 +187,14 @@ export const HouseBuilder = {
 		stonePath.receiveShadow = true;
 		root.add(stonePath);
 
-		const lampPost = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.09, 3.8, 10), palette.ironRustic);
-		lampPost.position.set(-5.2, 1.85, 6.4);
-		lampPost.castShadow = true;
-		root.add(lampPost);
-		const lampHead = new THREE.Mesh(
-			new THREE.SphereGeometry(0.22, 12, 10),
-			new THREE.MeshStandardMaterial({ color: 0xffd28a, emissive: 0xffb347, emissiveIntensity: 1.8 }),
-		);
-		lampHead.position.set(-5.2, 3.85, 6.4);
-		root.add(lampHead);
-
-		const trunkMat = new THREE.MeshStandardMaterial({ color: 0x2d2118, roughness: 0.92 });
-		const foliageMat = new THREE.MeshStandardMaterial({ color: 0x16261d, roughness: 0.88 });
-		const treeCoords = [
-			[-10.5, 4.5],
-			[-10.0, -4.5],
-			[7.2, 4.5],
-			[7.6, -2.5],
-			[-2.5, -10.5],
-		];
-		for (const [tx, tz] of treeCoords) {
-			const tree = new THREE.Group();
-			tree.position.set(tx, 0, tz);
-			const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 2.4, 8), trunkMat);
-			trunk.position.y = 1.2;
-			trunk.castShadow = true;
-			tree.add(trunk);
-			const crown1 = new THREE.Mesh(new THREE.ConeGeometry(1.3, 2.4, 9), foliageMat);
-			crown1.position.y = 3.0;
-			crown1.castShadow = true;
-			tree.add(crown1);
-			const crown2 = new THREE.Mesh(new THREE.ConeGeometry(0.95, 1.9, 9), foliageMat);
-			crown2.position.y = 4.2;
-			crown2.castShadow = true;
-			tree.add(crown2);
-			root.add(tree);
-		}
+		(geo.props ?? []).forEach((prop, index) => {
+			const handle = FixtureMeshes.buildPropVisual(prop, palette, allowPropLights, index);
+			propHandles.push(handle);
+			root.add(handle.group);
+			if (handle.group.userData.interactable) {
+				interactableHouseMeshes.push(handle.group);
+			}
+		});
 
 		// 2. Ceilings and Floors
 		geo.ceilingsAndFloors.forEach((item, index) => {
@@ -285,6 +260,19 @@ export const HouseBuilder = {
 		const doorKnob = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), palette.brassPolished);
 		doorKnob.position.set(fd.width * 0.88, -0.05, -0.04);
 		frontDoorPivot.add(doorKnob);
+		const doorInteractCfg = fd.interactable ?? {
+			enabled: true,
+			label: "Front Door (Toggle)",
+			outlineColor: "#ffffff",
+			routineId: fd.routineId ?? "interact_front_door",
+		};
+		attachInteractableMeta(
+			frontDoorPivot,
+			doorInteractCfg,
+			"frontDoor",
+			fd.routineId ?? "interact_front_door",
+			interactableHouseMeshes,
+		);
 		root.add(frontDoorPivot);
 
 		// 4. Windows
@@ -434,6 +422,6 @@ export const HouseBuilder = {
 			slotRings.set(slot.id, ring);
 		}
 
-		return { root, surfaceMeshes, interactableHouseMeshes, slotRings, frontDoorPivot };
+		return { root, surfaceMeshes, interactableHouseMeshes, slotRings, frontDoorPivot, propHandles };
 	},
 };

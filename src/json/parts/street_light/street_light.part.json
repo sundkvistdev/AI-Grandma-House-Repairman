@@ -1,0 +1,16 @@
+{
+	"id": "street_light",
+	"kind": "prop",
+	"name": "Cast-Iron Street Lamp",
+	"codeName": "PROP-LAMP-STREET",
+	"description": "Exterior cast-iron streetlamp with CSG-carved lantern cage, collider pole, and interactive light circuit.",
+	"price": 340,
+	"category": "exterior",
+	"interactable": {
+		"enabled": true,
+		"label": "Street Lamp (Toggle)",
+		"outlineColor": "#fde68a",
+		"routineId": "interact_street_light"
+	},
+	"geometryFile": "street_light_geometry.json"
+}

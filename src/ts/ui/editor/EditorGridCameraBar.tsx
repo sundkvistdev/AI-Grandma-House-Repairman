@@ -36,16 +36,14 @@ export const EditorGridCameraBar: React.FC<EditorGridCameraBarProps> = ({
 	onChangeAxisConstraint,
 }) => {
 	return (
-		<div className="flex flex-col gap-1.5 rounded-lg border border-stone-700 bg-[#10141b] px-3 py-2 text-[11px]">
-			{/* Row 1: Grid, Snap, Selection Mode, Axis Lock, Camera Navigation */}
-			<div className="flex flex-wrap items-center gap-2">
-				{/* Selection Mode */}
-				<div className="flex items-center gap-1 rounded border border-stone-700 bg-[#0b0e14] p-0.5">
+		<div className="flex flex-wrap items-center gap-1 rounded border border-stone-700 bg-[#10141b] px-1.5 py-0.5 text-[10px]">
+			{/* Selection Mode */}
+			<div className="flex items-center gap-0.5 rounded border border-stone-700 bg-[#0b0e14] p-0.5">
 					<button
 						type="button"
 						data-testid="btn-sel-click"
 						onClick={() => onChangeSelectionMode("click")}
-						className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-semibold ${
+						className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-semibold ${
 							selectionMode === "click"
 								? "bg-amber-500 text-stone-950"
 								: "text-stone-300 hover:bg-stone-800"
@@ -59,7 +57,7 @@ export const EditorGridCameraBar: React.FC<EditorGridCameraBarProps> = ({
 						type="button"
 						data-testid="btn-sel-marquee"
 						onClick={() => onChangeSelectionMode("marquee")}
-						className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-semibold ${
+						className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-semibold ${
 							selectionMode === "marquee"
 								? "bg-sky-500 text-stone-950"
 								: "text-stone-300 hover:bg-stone-800"
@@ -73,14 +71,14 @@ export const EditorGridCameraBar: React.FC<EditorGridCameraBarProps> = ({
 
 				{/* Axis Lock */}
 				<div className="flex items-center gap-0.5 rounded border border-stone-700 bg-[#0b0e14] p-0.5">
-					<span className="px-1.5 text-[10px] font-bold uppercase text-stone-400">Axis</span>
+					<span className="px-1 text-[9px] font-bold uppercase text-stone-400">Axis</span>
 					{(["free", "X", "Y", "Z"] as const).map((ax) => (
 						<button
 							key={ax}
 							type="button"
 							data-testid={`btn-axis-${ax}`}
 							onClick={() => onChangeAxisConstraint(ax)}
-							className={`rounded px-2 py-0.5 font-mono font-bold ${
+							className={`rounded px-1.5 py-0.5 font-mono font-bold ${
 								axisConstraint === ax
 									? ax === "X"
 										? "bg-red-500 text-white"
@@ -98,12 +96,12 @@ export const EditorGridCameraBar: React.FC<EditorGridCameraBarProps> = ({
 				</div>
 
 				{/* Grid Controls */}
-				<div className="flex items-center gap-1.5 border-l border-stone-700 pl-2">
+				<div className="flex items-center gap-1 border-l border-stone-700 pl-1">
 					<button
 						type="button"
 						data-testid="btn-toggle-grid"
 						onClick={() => onChangeGridConfig({ ...gridConfig, enabled: !gridConfig.enabled })}
-						className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-semibold ${
+						className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-semibold ${
 							gridConfig.enabled
 								? "border-sky-500/60 bg-sky-950/60 text-sky-200"
 								: "border-stone-700 bg-stone-900 text-stone-400"
@@ -134,7 +132,7 @@ export const EditorGridCameraBar: React.FC<EditorGridCameraBarProps> = ({
 								});
 							}
 						}}
-						className="rounded border border-stone-700 bg-stone-900 px-1.5 py-0.5 text-stone-100"
+						className="rounded border border-stone-700 bg-stone-900 px-1 py-0.5 text-stone-100"
 					>
 						{gridPresets.map((p) => (
 							<option key={p.id} value={p.id}>
@@ -152,7 +150,7 @@ export const EditorGridCameraBar: React.FC<EditorGridCameraBarProps> = ({
 								plane: e.target.value as EditorCoreTypes.EditorGridPlane,
 							})
 						}
-						className="rounded border border-stone-700 bg-stone-900 px-1.5 py-0.5 font-mono text-stone-100"
+						className="rounded border border-stone-700 bg-stone-900 px-1 py-0.5 font-mono text-stone-100"
 						title="Grid orientation plane"
 					>
 						<option value="xz">XZ Floor</option>
@@ -166,7 +164,7 @@ export const EditorGridCameraBar: React.FC<EditorGridCameraBarProps> = ({
 						onClick={() =>
 							onChangeGridConfig({ ...gridConfig, snapEnabled: !gridConfig.snapEnabled })
 						}
-						className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 font-semibold ${
+						className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-semibold ${
 							gridConfig.snapEnabled
 								? "border-emerald-500/70 bg-emerald-950/70 text-emerald-200"
 								: "border-stone-700 bg-stone-900 text-stone-400"
@@ -179,8 +177,8 @@ export const EditorGridCameraBar: React.FC<EditorGridCameraBarProps> = ({
 				</div>
 
 				{/* Camera Navigation Mode */}
-				<div className="flex items-center gap-1.5 border-l border-stone-700 pl-2">
-					<Compass className="h-3.5 w-3.5 text-amber-400" />
+				<div className="flex items-center gap-1 border-l border-stone-700 pl-1">
+					<Compass className="h-3 w-3 text-amber-400" />
 					<select
 						data-testid="camera-mode-select"
 						value={cameraState.mode}
@@ -190,11 +188,11 @@ export const EditorGridCameraBar: React.FC<EditorGridCameraBarProps> = ({
 								mode: e.target.value as EditorCoreTypes.EditorCameraMode,
 							})
 						}
-						className="rounded border border-stone-700 bg-stone-900 px-1.5 py-0.5 font-semibold text-stone-100"
+						className="rounded border border-stone-700 bg-stone-900 px-1 py-0.5 font-semibold text-stone-100"
 					>
-						<option value="orbit_fixed">Fixed Origin Orbit</option>
-						<option value="orbit_target">Free Target Orbit</option>
-						<option value="fly_wasd">WASD Fly (RMB+WASD)</option>
+						<option value="orbit_fixed">Fixed Orbit</option>
+						<option value="orbit_target">Target Orbit</option>
+						<option value="fly_wasd">WASD Fly</option>
 					</select>
 
 					<div className="flex items-center gap-0.5 rounded border border-stone-700 bg-[#0b0e14] p-0.5">
@@ -211,23 +209,21 @@ export const EditorGridCameraBar: React.FC<EditorGridCameraBarProps> = ({
 								type="button"
 								data-testid={`btn-cam-view-${vp}`}
 								onClick={() => onSnapCameraView(vp)}
-								className="rounded px-1.5 py-0.5 text-[10px] font-semibold text-stone-300 hover:bg-stone-800 hover:text-amber-300"
+								className="rounded px-1 py-0.5 text-[10px] font-semibold text-stone-300 hover:bg-stone-800 hover:text-amber-300"
 							>
 								{lbl}
 							</button>
 						))}
 					</div>
 				</div>
-			</div>
 
-			{/* Row 2: Fixed Orbit Origin Coordinates + Active Keybind Group/Layers Strip */}
-			<div className="flex flex-wrap items-center justify-between gap-2 border-t border-stone-800 pt-1.5">
-				<div className="flex flex-wrap items-center gap-1.5">
+				{/* Fixed Orbit Origin Coordinates + Active Keybind Status */}
+				<div className="flex flex-wrap items-center gap-1 border-l border-stone-700 pl-1">
 					<span className="font-semibold text-stone-400">
-						{cameraState.mode === "orbit_fixed" ? "Fixed Pivot:" : "Orbit Origin:"}
+						{cameraState.mode === "orbit_fixed" ? "Pivot:" : "Origin:"}
 					</span>
 					{(["X", "Y", "Z"] as const).map((lbl, idx) => (
-						<label key={lbl} className="inline-flex items-center gap-1 font-mono text-[10px] text-stone-300">
+						<label key={lbl} className="inline-flex items-center gap-0.5 font-mono text-[10px] text-stone-300">
 							<span>{lbl}</span>
 							<input
 								type="number"
@@ -242,7 +238,7 @@ export const EditorGridCameraBar: React.FC<EditorGridCameraBarProps> = ({
 									nextOrigin[idx] = Number(e.target.value) || 0;
 									onChangeCameraState({ ...cameraState, fixedOrigin: nextOrigin });
 								}}
-								className="w-14 rounded border border-stone-700 bg-stone-900 px-1 py-0.5 font-mono text-[10px] text-stone-100"
+								className="w-10 rounded border border-stone-700 bg-stone-900 px-1 py-0.5 font-mono text-[10px] text-stone-100"
 							/>
 						</label>
 					))}
@@ -250,20 +246,21 @@ export const EditorGridCameraBar: React.FC<EditorGridCameraBarProps> = ({
 						type="button"
 						data-testid="btn-pivot-to-sel"
 						onClick={onSetPivotToSelection}
-						className="inline-flex items-center gap-1 rounded border border-stone-700 bg-stone-800 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-stone-700"
+						className="inline-flex items-center gap-0.5 rounded border border-stone-700 bg-stone-800 px-1 py-0.5 text-[10px] font-semibold text-amber-200 hover:bg-stone-700"
 						title="Move orbit origin to current selection"
 					>
 						<Crosshair className="h-3 w-3" />
-						<span>Pivot→Sel</span>
+						<span>Sel</span>
 					</button>
 					<button
 						type="button"
 						onClick={onResetPivot}
-						className="rounded border border-stone-700 bg-stone-800 px-1.5 py-0.5 text-[10px] text-stone-300 hover:bg-stone-700"
+						className="rounded border border-stone-700 bg-stone-800 px-1 py-0.5 text-[10px] text-stone-300 hover:bg-stone-700"
+						title="Reset orbit pivot to default"
 					>
-						Reset Pivot
+						Reset
 					</button>
-					<label className="inline-flex items-center gap-1 text-[10px] text-stone-300 cursor-pointer ml-1">
+					<label className="inline-flex items-center gap-1 text-[10px] text-stone-300 cursor-pointer">
 						<input
 							type="checkbox"
 							checked={cameraState.showOriginGizmo}
@@ -272,24 +269,22 @@ export const EditorGridCameraBar: React.FC<EditorGridCameraBarProps> = ({
 							}
 							className="h-3 w-3 accent-amber-500"
 						/>
-						<span>Show Pivot</span>
+						<span>Gizmo</span>
 					</label>
 				</div>
 
 				<div
 					data-testid="editor-keybind-status"
-					className="flex items-center gap-1.5 font-mono text-[10px] text-stone-400"
+					className="ml-auto hidden 2xl:flex items-center gap-1 font-mono text-[10px] text-stone-400"
+					title={`${activeKeybindGroup} · ${activeKeybindLayers.join(" > ")}`}
 				>
 					<Keyboard className="h-3 w-3 text-amber-400" />
-					<span>
-						Group: <strong className="text-amber-300">{activeKeybindGroup}</strong>
-					</span>
+					<strong className="text-amber-300">{activeKeybindGroup}</strong>
 					<span>·</span>
-					<span className="max-w-sm truncate" title={activeKeybindLayers.join(" > ")}>
-						Layers: <span className="text-sky-300">{activeKeybindLayers.join(" > ")}</span>
+					<span className="max-w-[160px] truncate text-sky-300">
+						{activeKeybindLayers.join(" > ")}
 					</span>
 				</div>
-			</div>
 		</div>
 	);
 };

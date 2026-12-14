@@ -1,0 +1,27 @@
+{
+	"id": "on_shift_start",
+	"name": "Night Shift Startup Initialization",
+	"description": "Initializes exterior streetlamp, front door latch, and solver telemetry signals at shift start.",
+	"steps": [
+		{
+			"type": "set_signal",
+			"signal": "street_light_on",
+			"value": true
+		},
+		{
+			"type": "set_signal",
+			"signal": "front_door_open",
+			"value": false
+		},
+		{
+			"type": "read_solver",
+			"query": "mains_on",
+			"storeSignal": "mains_on"
+		},
+		{
+			"type": "hint",
+			"message": "03:00 AM Shift Active — Utility meter & front door ready. Open panel or inspect house.",
+			"timeoutSec": 4.2
+		}
+	]
+}

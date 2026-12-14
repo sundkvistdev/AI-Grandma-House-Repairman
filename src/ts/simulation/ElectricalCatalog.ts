@@ -2,8 +2,32 @@ import { ElectricalCatalogTypes } from "./ElectricalCatalogTypes";
 import { PartCatalogLoader } from "./PartCatalogLoader";
 import { PartCatalogLoaderTypes } from "./PartCatalogLoaderTypes";
 import { WireColorConventions } from "./WireColorConventions";
+import { MeshBakeCache } from "../modeling/MeshBakeCache";
+import { MeshModelerTypes } from "../modeling/MeshModelerTypes";
 
 let LOADED_PARTS = PartCatalogLoader.loadFromPartList();
+
+function collectAllFixtureGeometries(
+	reg: PartCatalogLoaderTypes.LoadedPartRegistry,
+): Record<string, PartCatalogLoaderTypes.FixtureGeometryDefinition> {
+	const map: Record<string, PartCatalogLoaderTypes.FixtureGeometryDefinition> = {};
+	if (reg.breakerMeta && reg.breakerGeometry) {
+		map[reg.breakerMeta.id] = reg.breakerGeometry;
+	}
+	Object.assign(
+		map,
+		reg.switchGeometries,
+		reg.lampBaseGeometries,
+		reg.outletGeometries,
+		reg.applianceGeometries,
+		reg.propGeometries,
+	);
+	return map;
+}
+
+let LAST_BAKE_STATS: MeshModelerTypes.MeshBakeStats[] = MeshBakeCache.prebakeAllParts(
+	collectAllFixtureGeometries(LOADED_PARTS),
+);
 
 export const ElectricalCatalog = {
 	PART_REGISTRY: LOADED_PARTS,
@@ -65,6 +89,8 @@ export const ElectricalCatalog = {
 		ElectricalCatalogTypes.BulbCatalogItem
 	>,
 
+	PROPS: LOADED_PARTS.props as Record<string, PartCatalogLoaderTypes.PropCatalogItem>,
+
 	BREAKER_TERMINALS: (LOADED_PARTS.breakerMeta?.terminals ?? [
 		{ id: "L_MAIN", label: "L (230V AC)", roleHint: "live", uiX: 95, uiY: 115 },
 		{ id: "N_MAIN", label: "N (Neutral)", roleHint: "neutral", uiX: 180, uiY: 115 },
@@ -94,9 +120,22 @@ export const ElectricalCatalog = {
 			ElectricalCatalogTypes.BulbTypeId,
 			ElectricalCatalogTypes.BulbCatalogItem
 		>;
+		ElectricalCatalog.PROPS = LOADED_PARTS.props as Record<
+			string,
+			PartCatalogLoaderTypes.PropCatalogItem
+		>;
 		if (LOADED_PARTS.breakerMeta?.terminals) {
 			ElectricalCatalog.BREAKER_TERMINALS = LOADED_PARTS.breakerMeta.terminals;
 		}
+		LAST_BAKE_STATS = MeshBakeCache.prebakeAllParts(collectAllFixtureGeometries(LOADED_PARTS));
+	},
+
+	getStartupBakeStats(): MeshModelerTypes.MeshBakeStats[] {
+		return LAST_BAKE_STATS;
+	},
+
+	exportAllBakedObjs(): Record<string, string> {
+		return MeshBakeCache.exportBakedObjCollection(collectAllFixtureGeometries(LOADED_PARTS));
 	},
 
 	getGeometryForFixture(
@@ -124,6 +163,14 @@ export const ElectricalCatalog = {
 			return LOADED_PARTS.breakerMeta;
 		}
 		return LOADED_PARTS.partMetas?.[fixture.subType] ?? null;
+	},
+
+	getGeometryForProp(partId: string): PartCatalogLoaderTypes.FixtureGeometryDefinition | null {
+		return LOADED_PARTS.propGeometries[partId] ?? null;
+	},
+
+	getMetaForProp(partId: string): PartCatalogLoaderTypes.PartMetadataFile | null {
+		return LOADED_PARTS.partMetas?.[partId] ?? null;
 	},
 
 	getGeometryForBulb(

@@ -1,0 +1,34 @@
+{
+	"id": "interact_pine_tree",
+	"name": "Inspect Nordic Pine",
+	"description": "Plays subtle foliage inspection feedback with randomized 3 AM observation.",
+	"steps": [
+		{
+			"type": "random",
+			"signal": "tree_note_roll",
+			"min": 0,
+			"max": 2,
+			"integer": true
+		},
+		{
+			"type": "if",
+			"signal": "tree_note_roll",
+			"operator": "==",
+			"operand": 0,
+			"thenSteps": [
+				{
+					"type": "hint",
+					"message": "Cold night wind rustles the pine needles — drop line clears all branches.",
+					"timeoutSec": 3.0
+				}
+			],
+			"elseSteps": [
+				{
+					"type": "hint",
+					"message": "Rough bark on the Nordic pine. Solid trunk clearance around the yard.",
+					"timeoutSec": 3.0
+				}
+			]
+		}
+	]
+}

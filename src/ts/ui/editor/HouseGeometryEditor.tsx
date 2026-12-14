@@ -5,6 +5,8 @@ import { TransformControls } from "three/addons/controls/TransformControls.js";
 import { HouseLoader } from "../../simulation/HouseLoader";
 import { HouseLoaderTypes } from "../../simulation/HouseLoaderTypes";
 import { HouseLayout } from "../../simulation/HouseLayout";
+import { ElectricalCatalog } from "../../simulation/ElectricalCatalog";
+import { PartSubpartUtils } from "../../simulation/PartSubpartUtils";
 import { GrandmaPathfinder } from "../../simulation/GrandmaPathfinder";
 import { DeveloperContentStore } from "../../simulation/DeveloperContentStore";
 import { HouseMaterials, HouseMaterialPalette } from "../../world/HouseMaterials";
@@ -43,6 +45,7 @@ type ElementCategory =
 	| "walls"
 	| "ceilingsAndFloors"
 	| "furnishings"
+	| "props"
 	| "windows"
 	| "upperRailing"
 	| "colliders"
@@ -96,6 +99,7 @@ function getHouseItemLayerId(
 	else if (cat === "recommendedSlots") rawLayer = bundle.meta.recommendedSlots[idx]?.layerId;
 	else if (cat === "colliders") rawLayer = bundle.geometry.colliders[idx]?.layerId;
 	else if (cat === "windows") rawLayer = bundle.geometry.windows[idx]?.layerId;
+	else if (cat === "props") rawLayer = bundle.geometry.props?.[idx]?.layerId;
 	else rawLayer = bundle.geometry[cat][idx]?.layerId;
 	return EditorLayerUtils.resolveEffectiveLayerId(rawLayer, fallback, layers);
 }
@@ -122,6 +126,10 @@ function getHouseItemWorldCenter(
 	if (cat === "windows") {
 		const w = bundle.geometry.windows[idx];
 		return w ? new THREE.Vector3(w.pos[0], w.pos[1], w.pos[2]) : new THREE.Vector3();
+	}
+	if (cat === "props") {
+		const p = bundle.geometry.props?.[idx];
+		return p ? new THREE.Vector3(p.pos[0], p.pos[1], p.pos[2]) : new THREE.Vector3();
 	}
 	const item = bundle.geometry[cat][idx];
 	return item ? new THREE.Vector3(item.pos[0], item.pos[1], item.pos[2]) : new THREE.Vector3();
@@ -192,6 +200,10 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 		dragging: boolean;
 	} | null>(null);
 	const [exportJson, setExportJson] = useState<string | null>(null);
+	const propCatalogList = useMemo(() => Object.values(ElectricalCatalog.PROPS), []);
+	const [selectedAddPropId, setSelectedAddPropId] = useState<string>(
+		() => Object.keys(ElectricalCatalog.PROPS)[0] ?? "pine_tree",
+	);
 
 	// Keybind Group/Layers Live Readout
 	const [keybindSummary, setKeybindSummary] = useState<{ group: string; layers: string[] }>(() => ({
@@ -289,7 +301,8 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 			["ceilingsAndFloors", "Floor/Slab"],
 			["windows", "Window"],
 			["upperRailing", "Railing"],
-			["furnishings", "Prop"],
+			["furnishings", "Furniture"],
+			["props", "3D Prop"],
 			["colliders", "Collider"],
 			["recommendedSlots", "Slot"],
 			["rooms", "Room"],
@@ -300,10 +313,13 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 					? bundle.meta.rooms.length
 					: cat === "recommendedSlots"
 						? bundle.meta.recommendedSlots.length
-						: bundle.geometry[cat].length;
+						: cat === "props"
+							? (bundle.geometry.props ?? []).length
+							: bundle.geometry[cat].length;
 			for (let i = 0; i < count; i++) {
 				const key = makeHouseItemKey(cat, i);
 				const layerId = getHouseItemLayerId(bundle, cat, i, layers);
+				const propList = bundle.geometry.props ?? [];
 				const label =
 					cat === "rooms"
 						? bundle.meta.rooms[i].label ?? bundle.meta.rooms[i].id
@@ -313,13 +329,17 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 								? bundle.geometry.windows[i].label ??
 									bundle.geometry.windows[i].id ??
 									`Window #${i + 1}`
-								: cat === "colliders"
-									? `${bundle.geometry.colliders[i].label ?? `Collider #${i + 1}`}${
-											bundle.geometry.colliders[i].enabled === false ? " (OFF)" : ""
-										}`
-									: bundle.geometry[cat][i].label ??
-										bundle.geometry[cat][i].id ??
-										`${tLbl} #${i + 1}`;
+								: cat === "props"
+									? propList[i]?.label ??
+										propList[i]?.id ??
+										`${propList[i]?.partId ?? "Prop"} #${i + 1}`
+									: cat === "colliders"
+										? `${bundle.geometry.colliders[i].label ?? `Collider #${i + 1}`}${
+												bundle.geometry.colliders[i].enabled === false ? " (OFF)" : ""
+											}`
+										: bundle.geometry[cat][i].label ??
+											bundle.geometry[cat][i].id ??
+											`${tLbl} #${i + 1}`;
 				out.push({ key, label, typeLabel: tLbl, layerId });
 			}
 		}
@@ -487,6 +507,13 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 							];
 							mesh.scale.set(1, 1, 1);
 						}
+					}
+				} else if (cat === "props") {
+					const propItem = next.geometry.props?.[idx];
+					if (propItem) {
+						propItem.pos = [px, py, pz];
+						propItem.rotDeg = rotDeg;
+						propItem.scale = [clampNum(sx, 1), clampNum(sy, 1), clampNum(sz, 1)];
 					}
 				} else if (cat === "windows") {
 					const wItem = next.geometry.windows[idx];
@@ -736,9 +763,11 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 								? "walls"
 								: elType === "furnishing"
 									? "furnishings"
-									: elType === "railing"
-										? "upperRailing"
-										: "windows";
+									: elType === "prop"
+										? "props"
+										: elType === "railing"
+											? "upperRailing"
+											: "windows";
 					idx = cur.userData.editorIndex as number;
 				}
 				if (!cat || idx < 0) continue;
@@ -1169,9 +1198,11 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 						? "walls"
 						: t === "furnishing"
 							? "furnishings"
-							: t === "railing"
-								? "upperRailing"
-								: "windows";
+							: t === "prop"
+								? "props"
+								: t === "railing"
+									? "upperRailing"
+									: "windows";
 			const lId = getHouseItemLayerId(bundle, cat, idx, layers);
 			obj.visible = EditorLayerUtils.isLayerVisible(lId, layers);
 			obj.userData.editorCategory = cat;
@@ -1258,6 +1289,37 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 					ctx.colliderGroup.add(compWire);
 				});
 			}
+
+			// 3D Prop Colliders wireframe preview
+			(bundle.geometry.props ?? []).forEach((prop, idx) => {
+				if (prop.colliderEnabled === false) return;
+				const lId = getHouseItemLayerId(bundle, "props", idx, layers);
+				if (!EditorLayerUtils.isLayerVisible(lId, layers)) return;
+				const geoDef = ElectricalCatalog.getGeometryForProp(prop.partId);
+				const cols = PartSubpartUtils.collectPropColliders(geoDef, prop);
+				for (const col of cols) {
+					const cw = Math.max(0.04, col.maxX - col.minX);
+					const ch = Math.max(0.04, col.maxY - col.minY);
+					const cd = Math.max(0.04, col.maxZ - col.minZ);
+					const compWire = new THREE.Mesh(
+						new THREE.BoxGeometry(cw, ch, cd),
+						new THREE.MeshBasicMaterial({
+							color: 0x34d399,
+							wireframe: true,
+							transparent: true,
+							opacity: 0.65,
+						}),
+					);
+					compWire.position.set(
+						(col.minX + col.maxX) * 0.5,
+						(col.minY + col.maxY) * 0.5,
+						(col.minZ + col.maxZ) * 0.5,
+					);
+					const [crx, cry, crz] = RotationDegreesUtils.resolveEulerRadians(col.rotDeg, undefined, col.rotY);
+					compWire.rotation.set(crx, cry, crz);
+					ctx.colliderGroup.add(compWire);
+				}
+			});
 		}
 
 		// Rooms as unified pickable, resizable, rotatable 3D volumes
@@ -1451,6 +1513,17 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 						next.geometry[cat].push(copy);
 						addedKeys.push(makeHouseItemKey(cat, next.geometry[cat].length - 1));
 					}
+				} else if (cat === "props") {
+					const src = next.geometry.props?.[idx];
+					if (src) {
+						next.geometry.props = next.geometry.props ?? [];
+						const copy = structuredClone(src);
+						copy.id = `${src.id}_dup_${Date.now().toString(36).slice(-4)}`;
+						copy.label = `${src.label ?? src.partId} Copy`;
+						copy.pos = [clampNum(src.pos[0] + 0.6), src.pos[1], clampNum(src.pos[2] + 0.6)];
+						next.geometry.props.push(copy);
+						addedKeys.push(makeHouseItemKey("props", next.geometry.props.length - 1));
+					}
 				} else if (cat === "colliders") {
 					const src = next.geometry.colliders[idx];
 					if (src) {
@@ -1508,6 +1581,7 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 				for (const idx of sortedDesc) {
 					if (cat === "rooms") next.meta.rooms.splice(idx, 1);
 					else if (cat === "recommendedSlots") next.meta.recommendedSlots.splice(idx, 1);
+					else if (cat === "props") next.geometry.props?.splice(idx, 1);
 					else next.geometry[cat].splice(idx, 1);
 				}
 			}
@@ -1672,6 +1746,8 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 					next.geometry.colliders[idx].layerId = targetLayerId;
 				else if (cat === "windows" && next.geometry.windows[idx])
 					next.geometry.windows[idx].layerId = targetLayerId;
+				else if (cat === "props" && next.geometry.props?.[idx])
+					next.geometry.props[idx].layerId = targetLayerId;
 				else if (
 					(cat === "walls" || cat === "ceilingsAndFloors" || cat === "furnishings" || cat === "upperRailing") &&
 					next.geometry[cat][idx]
@@ -1701,6 +1777,9 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 					el.layerId = newId;
 				}
 			}
+		}
+		for (const p of draft.geometry.props ?? []) {
+			if ((p.layerId ?? "furnishings") === oldId) p.layerId = newId;
 		}
 		for (const w of draft.geometry.windows) {
 			if ((w.layerId ?? "openings") === oldId) w.layerId = newId;
@@ -1772,6 +1851,22 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 								};
 				next.geometry[category].push(newBox);
 				nextLen = next.geometry[category].length;
+			} else if (category === "props") {
+				const propMeta = ElectricalCatalog.PROPS[selectedAddPropId];
+				next.geometry.props = next.geometry.props ?? [];
+				next.geometry.props.push({
+					id: `prop_${selectedAddPropId}_${Date.now().toString(36).slice(-4)}`,
+					partId: selectedAddPropId,
+					label: propMeta?.name ?? selectedAddPropId,
+					layerId: targetLayer,
+					pos: [0, 0, 8.2],
+					rotDeg: [0, 0, 0],
+					scale: [1, 1, 1],
+					colliderEnabled: true,
+					castShadow: true,
+					interactable: propMeta?.interactable ? structuredClone(propMeta.interactable) : undefined,
+				});
+				nextLen = next.geometry.props.length;
 			} else if (category === "windows") {
 				next.geometry.windows.push({
 					id: `win_${Date.now().toString(36).slice(-4)}`,
@@ -2174,6 +2269,202 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 										value={item.interactable.routineId ?? ""}
 										onChange={(e) =>
 											updateBox({ interactable: { ...item.interactable!, routineId: e.target.value } })
+										}
+										className="mt-0.5 w-full rounded border border-stone-700 bg-stone-950 px-1.5 py-0.5 font-mono text-[10px] text-stone-100"
+									/>
+								</label>
+							</div>
+						)}
+					</div>
+				</div>
+			);
+		}
+
+		if (category === "props") {
+			const propItem = bundle.geometry.props?.[selectedIndex];
+			if (!propItem) return <div className="text-xs text-stone-400">No 3D prop selected.</div>;
+			const curRotDeg = RotationDegreesUtils.resolveEulerDegrees(propItem.rotDeg);
+			const curScale = propItem.scale ?? [1, 1, 1];
+			const updateProp = (patch: Partial<HouseLoaderTypes.HousePropPlacementDef>) => {
+				setBundle((prev) => {
+					const next = structuredClone(prev);
+					if (next.geometry.props?.[selectedIndex]) {
+						Object.assign(next.geometry.props[selectedIndex], patch);
+					}
+					return next;
+				});
+			};
+			return (
+				<div className="space-y-2.5 text-xs">
+					<div className="flex items-center justify-between gap-2">
+						<span className="font-bold text-amber-200">
+							3D Part Prop: {propItem.label ?? propItem.id}
+						</span>
+						<span className="font-mono text-[10px] text-stone-400">{propItem.partId}</span>
+					</div>
+					{layerSelector((layerId) => updateProp({ layerId }))}
+					<label className="block text-[11px] text-stone-400">
+						Part Asset
+						<select
+							data-testid="house-prop-part-select"
+							value={propItem.partId}
+							onChange={(e) => {
+								const nextPartId = e.target.value;
+								const pMeta = ElectricalCatalog.PROPS[nextPartId];
+								updateProp({
+									partId: nextPartId,
+									label: pMeta?.name ?? propItem.label,
+									interactable: pMeta?.interactable ? structuredClone(pMeta.interactable) : propItem.interactable,
+								});
+							}}
+							className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 text-stone-100"
+						>
+							{propCatalogList.map((p) => (
+								<option key={p.id} value={p.id}>
+									{p.name} ({p.id})
+								</option>
+							))}
+						</select>
+					</label>
+					<div className="grid grid-cols-2 gap-1.5">
+						<label className="text-[11px] text-stone-400">
+							Prop ID (Routine Target)
+							<input
+								type="text"
+								value={propItem.id}
+								onChange={(e) => updateProp({ id: e.target.value })}
+								className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
+							/>
+						</label>
+						<label className="text-[11px] text-stone-400">
+							Label
+							<input
+								type="text"
+								value={propItem.label ?? ""}
+								onChange={(e) => updateProp({ label: e.target.value })}
+								className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 text-stone-100"
+							/>
+						</label>
+					</div>
+					<div className="grid grid-cols-3 gap-1.5">
+						{(["X", "Y", "Z"] as const).map((axis, i) => (
+							<label key={axis} className="text-[11px] text-stone-400">
+								Pos {axis}
+								<input
+									type="number"
+									step={0.1}
+									value={propItem.pos[i]}
+									onChange={(e) => {
+										const nextPos: [number, number, number] = [...propItem.pos] as [number, number, number];
+										nextPos[i] = clampNum(Number(e.target.value));
+										updateProp({ pos: nextPos });
+									}}
+									className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
+								/>
+							</label>
+						))}
+					</div>
+					<div className="grid grid-cols-3 gap-1.5">
+						{(["X°", "Y°", "Z°"] as const).map((lbl, i) => (
+							<label key={lbl} className="text-[11px] text-stone-400">
+								Rot {lbl}
+								<input
+									type="number"
+									step={5}
+									value={curRotDeg[i]}
+									onChange={(e) => {
+										const nextDeg: [number, number, number] = [...curRotDeg] as [number, number, number];
+										nextDeg[i] = RotationDegreesUtils.roundDeg(Number(e.target.value) || 0);
+										updateProp({ rotDeg: nextDeg });
+									}}
+									className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
+								/>
+							</label>
+						))}
+					</div>
+					<div className="grid grid-cols-3 gap-1.5">
+						{(["Scale X", "Scale Y", "Scale Z"] as const).map((lbl, i) => (
+							<label key={lbl} className="text-[11px] text-stone-400">
+								{lbl}
+								<input
+									type="number"
+									step={0.1}
+									min={0.1}
+									value={curScale[i]}
+									onChange={(e) => {
+										const nextSc: [number, number, number] = [...curScale] as [number, number, number];
+										nextSc[i] = Math.max(0.1, clampNum(Number(e.target.value), 1));
+										updateProp({ scale: nextSc });
+									}}
+									className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
+								/>
+							</label>
+						))}
+					</div>
+					<div className="flex flex-wrap items-center gap-3 pt-1">
+						<label className="flex items-center gap-1.5 text-xs text-stone-200">
+							<input
+								type="checkbox"
+								data-testid="house-prop-collider-toggle"
+								checked={propItem.colliderEnabled !== false}
+								onChange={(e) => updateProp({ colliderEnabled: e.target.checked })}
+								className="h-3.5 w-3.5 accent-emerald-500"
+							/>
+							<span>Part Colliders Active</span>
+						</label>
+						<label className="flex items-center gap-1.5 text-xs text-stone-200">
+							<input
+								type="checkbox"
+								checked={propItem.castShadow !== false}
+								onChange={(e) => updateProp({ castShadow: e.target.checked })}
+								className="h-3.5 w-3.5 accent-amber-500"
+							/>
+							<span>Cast Shadow</span>
+						</label>
+					</div>
+					<div className="space-y-1.5 rounded border border-stone-700 bg-stone-900/50 p-2">
+						<label className="flex items-center justify-between text-[11px] font-semibold text-stone-200">
+							<span>Interactable Component</span>
+							<input
+								type="checkbox"
+								checked={Boolean(propItem.interactable?.enabled)}
+								onChange={(e) =>
+									updateProp({
+										interactable: e.target.checked
+											? {
+													enabled: true,
+													label: propItem.interactable?.label ?? propItem.label ?? "Inspect Prop",
+													outlineColor: propItem.interactable?.outlineColor ?? "#ffffff",
+													routineId: propItem.interactable?.routineId ?? "",
+												}
+											: { ...(propItem.interactable ?? {}), enabled: false },
+									})
+								}
+								className="h-3.5 w-3.5 accent-amber-500"
+							/>
+						</label>
+						{propItem.interactable?.enabled && (
+							<div className="grid grid-cols-2 gap-1.5">
+								<label className="text-[10px] text-stone-400">
+									Hover Label
+									<input
+										type="text"
+										value={propItem.interactable.label ?? ""}
+										onChange={(e) =>
+											updateProp({ interactable: { ...propItem.interactable!, label: e.target.value } })
+										}
+										className="mt-0.5 w-full rounded border border-stone-700 bg-stone-950 px-1.5 py-0.5 text-[10px] text-stone-100"
+									/>
+								</label>
+								<label className="text-[10px] text-stone-400">
+									Routine ID
+									<input
+										type="text"
+										value={propItem.interactable.routineId ?? ""}
+										onChange={(e) =>
+											updateProp({
+												interactable: { ...propItem.interactable!, routineId: e.target.value },
+											})
 										}
 										className="mt-0.5 w-full rounded border border-stone-700 bg-stone-950 px-1.5 py-0.5 font-mono text-[10px] text-stone-100"
 									/>
@@ -2639,6 +2930,9 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 		) {
 			const it = bundle.geometry[category][selectedIndex];
 			if (it) rotDeg = RotationDegreesUtils.resolveEulerDegrees(it.rotDeg, it.rot, it.rotY);
+		} else if (category === "props") {
+			const pr = bundle.geometry.props?.[selectedIndex];
+			if (pr) rotDeg = RotationDegreesUtils.resolveEulerDegrees(pr.rotDeg);
 		} else if (category === "windows") {
 			const w = bundle.geometry.windows[selectedIndex];
 			if (w) rotDeg = RotationDegreesUtils.resolveEulerDegrees(w.rotDeg, undefined, w.rotY);
@@ -2659,15 +2953,15 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 	}, [liveTransformReadout, bundle, category, selectedIndex, axisConstraint]);
 
 	return (
-		<div className="flex h-full min-h-0 flex-col gap-2">
+		<div className="flex h-full min-h-0 flex-col gap-1">
 			{/* Top Toolbar */}
-			<div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-700 bg-[#10141b] px-3 py-2">
-				<div className="flex flex-wrap items-center gap-2">
+			<div className="flex flex-wrap items-center justify-between gap-1 rounded border border-stone-700 bg-[#10141b] px-1.5 py-1">
+				<div className="flex flex-wrap items-center gap-1">
 					<select
 						data-testid="house-editor-select"
 						value={selectedHouseId}
 						onChange={(e) => switchHouse(e.target.value)}
-						className="rounded border border-stone-600 bg-stone-900 px-2 py-1 text-xs font-semibold text-stone-100"
+						className="rounded border border-stone-600 bg-stone-900 px-1.5 py-0.5 text-[11px] font-semibold text-stone-100"
 					>
 						{houseIds.map((hid) => (
 							<option key={hid} value={hid}>
@@ -2683,7 +2977,7 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 						onChange={(e) =>
 							setBundle((prev) => ({ ...prev, meta: { ...prev.meta, id: e.target.value } }))
 						}
-						className="w-28 rounded border border-stone-600 bg-stone-900 px-2 py-1 font-mono text-xs text-stone-100"
+						className="w-24 rounded border border-stone-600 bg-stone-900 px-1.5 py-0.5 font-mono text-[11px] text-stone-100"
 					/>
 					<input
 						type="text"
@@ -2692,11 +2986,11 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 						onChange={(e) =>
 							setBundle((prev) => ({ ...prev, meta: { ...prev.meta, name: e.target.value } }))
 						}
-						className="w-40 rounded border border-stone-600 bg-stone-900 px-2 py-1 text-xs text-stone-100"
+						className="w-32 rounded border border-stone-600 bg-stone-900 px-1.5 py-0.5 text-[11px] text-stone-100"
 					/>
 
 					{mode === "house" && (
-						<div className="flex items-center gap-1 border-l border-stone-700 pl-2">
+						<div className="flex items-center gap-1 border-l border-stone-700 pl-1.5">
 							{(
 								[
 									["translate", Move, "Move [G]"],
@@ -2709,13 +3003,13 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 									type="button"
 									data-testid={`btn-gizmo-${gm}`}
 									onClick={() => setGizmoMode(gm)}
-									className={`inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-semibold ${
+									className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold ${
 										gizmoMode === gm
 											? "bg-amber-500 text-stone-950"
 											: "bg-stone-800 text-stone-300 hover:bg-stone-700"
 									}`}
 								>
-									<Icon className="h-3.5 w-3.5" />
+									<Icon className="h-3 w-3" />
 									<span>{label}</span>
 								</button>
 							))}
@@ -2723,16 +3017,16 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 					)}
 				</div>
 
-				<div className="flex flex-wrap items-center gap-2">
-					<label className="inline-flex items-center gap-1.5 rounded border border-stone-700 bg-stone-900 px-2 py-1 text-xs text-stone-200">
+				<div className="flex flex-wrap items-center gap-1">
+					<label className="inline-flex items-center gap-1 rounded border border-stone-700 bg-stone-900 px-1.5 py-0.5 text-[11px] text-stone-200">
 						<input
 							type="checkbox"
 							data-testid="toggle-show-colliders"
 							checked={showColliders}
 							onChange={(e) => setShowColliders(e.target.checked)}
-							className="h-3.5 w-3.5 accent-emerald-500"
+							className="h-3 w-3 accent-emerald-500"
 						/>
-						<Box className="h-3.5 w-3.5 text-emerald-400" />
+						<Box className="h-3 w-3 text-emerald-400" />
 						<span>Colliders ({bundle.geometry.colliders.length})</span>
 					</label>
 
@@ -2741,9 +3035,9 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 							type="button"
 							data-testid="btn-autogen-colliders"
 							onClick={handleAutoGenerateColliders}
-							className="inline-flex items-center gap-1 rounded border border-emerald-500/50 bg-emerald-950/70 px-2.5 py-1 text-xs font-semibold text-emerald-200 hover:bg-emerald-900"
+							className="inline-flex items-center gap-1 rounded border border-emerald-500/50 bg-emerald-950/70 px-2 py-0.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-900"
 						>
-							<ShieldCheck className="h-3.5 w-3.5" />
+							<ShieldCheck className="h-3 w-3" />
 							<span>Auto Colliders</span>
 						</button>
 					)}
@@ -2752,18 +3046,18 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 						type="button"
 						data-testid="btn-save-house"
 						onClick={handleSaveHouse}
-						className="inline-flex items-center gap-1 rounded bg-amber-500 px-3 py-1 text-xs font-bold text-stone-950 hover:bg-amber-400"
+						className="inline-flex items-center gap-1 rounded bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-stone-950 hover:bg-amber-400"
 					>
-						<Save className="h-3.5 w-3.5" />
+						<Save className="h-3 w-3" />
 						<span>Save House</span>
 					</button>
 
 					<button
 						type="button"
 						onClick={() => setExportJson(JSON.stringify(bundle, null, "\t"))}
-						className="inline-flex items-center gap-1 rounded border border-stone-600 bg-stone-800 px-2 py-1 text-xs font-semibold text-stone-200 hover:bg-stone-700"
+						className="inline-flex items-center gap-1 rounded border border-stone-600 bg-stone-800 px-1.5 py-0.5 text-[11px] font-semibold text-stone-200 hover:bg-stone-700"
 					>
-						<Download className="h-3.5 w-3.5" />
+						<Download className="h-3 w-3" />
 						<span>JSON</span>
 					</button>
 				</div>
@@ -2796,8 +3090,8 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 			/>
 
 			{/* Main Split: 3D Viewport + Sidebar */}
-			<div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-12">
-				<div className="relative min-h-[340px] overflow-hidden rounded-lg border border-stone-700 bg-[#0b1017] lg:col-span-8">
+			<div className="flex min-h-0 flex-1 flex-col gap-1.5 lg:flex-row">
+				<div className="relative min-h-[360px] min-w-0 flex-1 overflow-hidden rounded border border-stone-700 bg-[#0b1017]">
 					<div ref={canvasHostRef} data-testid="house-editor-canvas-host" className="h-full w-full" />
 
 					{/* Box Marquee Overlay */}
@@ -2814,42 +3108,42 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 					)}
 
 					{/* Top-Left Live Information HUD */}
-					<div className="pointer-events-none absolute left-2 top-2 flex flex-col gap-1">
+					<div className="pointer-events-none absolute left-1.5 top-1.5 flex flex-col gap-0.5">
 						<div
 							data-testid="house-editor-info-hud"
-							className="rounded border border-stone-700/90 bg-black/80 px-2.5 py-1.5 font-mono text-[11px] text-stone-200"
+							className="rounded border border-stone-700/90 bg-black/80 px-2 py-0.5 font-mono text-[10px] text-stone-200"
 						>
-							<div className="flex items-center gap-2">
+							<div className="flex items-center gap-1.5">
 								<span className="font-bold text-amber-300">
 									Sel ({selectedKeys.length}): {primaryKey}
 								</span>
 								<span>·</span>
 								<span className="text-sky-300">
-									Active Layer: {activeLayerId}
-									{limitSelectionToActiveLayer ? " [LOCKED TO LAYER]" : ""}
+									Layer: {activeLayerId}
+									{limitSelectionToActiveLayer ? " [LOCKED]" : ""}
 								</span>
 							</div>
-							<div className="mt-0.5 text-[10px] text-stone-300">
+							<div className="text-[10px] text-stone-300">
 								Pos: [{activeDisplayTransform.pos.join(", ")}] · Rot°: [{activeDisplayTransform.rotDeg.join(", ")}] · Axis:{" "}
 								<strong className="text-emerald-300">
 									{activeDisplayTransform.activeAxis ?? axisConstraint}
 								</strong>
 								{activeDisplayTransform.dragging ? " · DRAGGING LOCKED" : ""}
 							</div>
-							<div className="mt-0.5 text-[10px] text-stone-400">{hoveredHudInfo}</div>
+							<div className="text-[10px] text-stone-400">{hoveredHudInfo}</div>
 						</div>
 					</div>
 
-					<div className="pointer-events-none absolute bottom-2 left-2 rounded border border-stone-700 bg-black/80 px-2.5 py-1 text-[11px] text-stone-300">
+					<div className="pointer-events-none absolute bottom-1.5 left-1.5 rounded border border-stone-700 bg-black/80 px-2 py-0.5 text-[10px] text-stone-300">
 						{statusMsg}
 					</div>
 				</div>
 
-				<div className="flex min-h-0 flex-col gap-2.5 rounded-lg border border-stone-700 bg-[#10141b] p-3 lg:col-span-4 overflow-y-auto">
+				<div className="flex min-h-0 w-full shrink-0 flex-col gap-1.5 overflow-y-auto rounded border border-stone-700 bg-[#10141b] p-1.5 lg:w-[345px] xl:w-[375px]">
 					{mode === "house" ? (
 						<>
 							{/* Sidebar Mode Tabs: Hierarchy / Layers / Inspector + Add Element */}
-							<div className="flex items-center justify-between gap-1.5">
+							<div className="flex flex-wrap items-center justify-between gap-1">
 								<div className="flex gap-1">
 									{(
 										[
@@ -2863,13 +3157,13 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 											type="button"
 											data-testid={`house-side-tab-${tId}`}
 											onClick={() => setSidePanelTab(tId)}
-											className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold ${
+											className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold ${
 												sidePanelTab === tId
 													? "bg-amber-500 text-stone-950"
 													: "bg-stone-800 text-stone-300 hover:bg-stone-700"
 											}`}
 										>
-											<Icon className="h-3.5 w-3.5" />
+											<Icon className="h-3 w-3" />
 											<span>{lbl}</span>
 										</button>
 									))}
@@ -2877,24 +3171,40 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 
 								<div className="flex items-center gap-1">
 									<select
+										data-testid="select-house-add-category"
 										value={category}
 										onChange={(e) => setCategory(e.target.value as ElementCategory)}
-										className="rounded border border-stone-700 bg-stone-900 px-1.5 py-1 text-[10px] text-stone-200"
+										className="rounded border border-stone-700 bg-stone-900 px-1 py-0.5 text-[10px] text-stone-200"
 									>
 										<option value="walls">Wall</option>
 										<option value="ceilingsAndFloors">Floor/Slab</option>
 										<option value="windows">Window</option>
 										<option value="upperRailing">Railing</option>
-										<option value="furnishings">Prop</option>
+										<option value="furnishings">Furniture</option>
+										<option value="props">3D Prop</option>
 										<option value="colliders">Collider</option>
 										<option value="recommendedSlots">Slot</option>
 										<option value="rooms">Room</option>
 									</select>
+									{category === "props" && (
+										<select
+											data-testid="select-add-prop-type"
+											value={selectedAddPropId}
+											onChange={(e) => setSelectedAddPropId(e.target.value)}
+											className="max-w-[84px] rounded border border-amber-500/40 bg-stone-900 px-1 py-0.5 text-[10px] text-amber-200"
+										>
+											{propCatalogList.map((p) => (
+												<option key={p.id} value={p.id}>
+													{p.name}
+												</option>
+											))}
+										</select>
+									)}
 									<button
 										type="button"
 										data-testid="btn-add-house-el"
 										onClick={handleAddElement}
-										className="inline-flex items-center gap-0.5 rounded bg-sky-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-sky-500"
+										className="inline-flex items-center gap-0.5 rounded bg-sky-600 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-sky-500"
 									>
 										<Plus className="h-3 w-3" />
 										<span>Add</span>
@@ -3096,26 +3406,26 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 								/>
 							)}
 
-							<div className="rounded border border-stone-800 bg-[#0b0e14] p-2.5">
+							<div className="rounded border border-stone-800 bg-[#0b0e14] p-1.5">
 								{renderSelectedInspector()}
 							</div>
 						</>
 					) : (
-						<div className="space-y-3">
-							<div className="rounded border border-stone-800 bg-[#0b0e14] p-3">
+						<div className="space-y-1.5">
+							<div className="rounded border border-stone-800 bg-[#0b0e14] p-1.5">
 								<div className="flex items-center justify-between">
-									<span className="text-xs font-bold text-stone-200">NavMesh Graph</span>
-									<span data-testid="navmesh-stats" className="font-mono text-[11px] text-amber-300">
+									<span className="text-[11px] font-bold text-stone-200">NavMesh Graph</span>
+									<span data-testid="navmesh-stats" className="font-mono text-[10px] text-amber-300">
 										{bundle.meta.navMesh?.nodes.length ?? 0} nodes ·{" "}
 										{bundle.meta.navMesh?.edges.length ?? 0} edges
 									</span>
 								</div>
-								<div className="mt-2.5 grid grid-cols-2 gap-2">
+								<div className="mt-1.5 grid grid-cols-2 gap-1.5">
 									<button
 										type="button"
 										data-testid="btn-generate-navmesh"
 										onClick={handleGenerateNavMesh}
-										className="rounded bg-amber-500 px-2.5 py-1.5 text-xs font-bold text-stone-950 hover:bg-amber-400"
+										className="rounded bg-amber-500 px-2 py-1 text-[11px] font-bold text-stone-950 hover:bg-amber-400"
 									>
 										Generate NavMesh
 									</button>
@@ -3123,14 +3433,14 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 										type="button"
 										data-testid="btn-clear-navmesh"
 										onClick={handleClearNavMesh}
-										className="rounded border border-rose-500/50 bg-rose-950/60 px-2.5 py-1.5 text-xs font-semibold text-rose-200 hover:bg-rose-900"
+										className="rounded border border-rose-500/50 bg-rose-950/60 px-2 py-1 text-[11px] font-semibold text-rose-200 hover:bg-rose-900"
 									>
 										Clear NavMesh
 									</button>
 									<button
 										type="button"
 										onClick={handleAddNavNode}
-										className="rounded border border-stone-600 bg-stone-800 px-2.5 py-1.5 text-xs font-semibold text-stone-200 hover:bg-stone-700"
+										className="rounded border border-stone-600 bg-stone-800 px-2 py-1 text-[11px] font-semibold text-stone-200 hover:bg-stone-700"
 									>
 										+ Add Node (0,0,0)
 									</button>
@@ -3138,39 +3448,39 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 										type="button"
 										data-testid="btn-test-navpath"
 										onClick={handleTestNavMeshPath}
-										className="inline-flex items-center justify-center gap-1 rounded border border-emerald-500/50 bg-emerald-950/70 px-2.5 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-900"
+										className="inline-flex items-center justify-center gap-1 rounded border border-emerald-500/50 bg-emerald-950/70 px-2 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-900"
 									>
-										<Route className="h-3.5 w-3.5" />
+										<Route className="h-3 w-3" />
 										<span>Test A* Path</span>
 									</button>
 								</div>
-								<label className="mt-2.5 flex items-center gap-2 text-xs text-stone-300">
+								<label className="mt-1.5 flex items-center gap-1.5 text-[11px] text-stone-300">
 									<input
 										type="checkbox"
 										checked={placeOnFloorClick}
 										onChange={(e) => setPlaceOnFloorClick(e.target.checked)}
-										className="h-3.5 w-3.5 accent-amber-500"
+										className="h-3 w-3 accent-amber-500"
 									/>
 									<span>Click house floor in 3D to drop new node</span>
 								</label>
 							</div>
 
 							{selectedNavNode && (
-								<div className="space-y-2 rounded border border-stone-800 bg-[#0b0e14] p-3 text-xs">
+								<div className="space-y-1.5 rounded border border-stone-800 bg-[#0b0e14] p-1.5 text-[11px]">
 									<div className="flex items-center justify-between">
 										<span className="font-mono font-bold text-lime-300">Node {selectedNavNode.id}</span>
 										<button
 											type="button"
 											onClick={handleDeleteSelectedNavNode}
-											className="inline-flex items-center gap-1 rounded bg-rose-900/70 px-2 py-0.5 text-[11px] text-rose-200 hover:bg-rose-800"
+											className="inline-flex items-center gap-1 rounded bg-rose-900/70 px-1.5 py-0.5 text-[10px] text-rose-200 hover:bg-rose-800"
 										>
 											<Trash2 className="h-3 w-3" />
 											<span>Delete Node</span>
 										</button>
 									</div>
-									<div className="grid grid-cols-3 gap-1.5">
+									<div className="grid grid-cols-3 gap-1">
 										{(["x", "y", "z"] as const).map((k) => (
-											<label key={k} className="text-[11px] text-stone-400">
+											<label key={k} className="text-[10px] text-stone-400">
 												{k.toUpperCase()}
 												<input
 													type="number"
@@ -3194,12 +3504,12 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 															};
 														});
 													}}
-													className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1.5 py-1 font-mono text-stone-100"
+													className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1 py-0.5 font-mono text-stone-100"
 												/>
 											</label>
 										))}
 									</div>
-									<div className="flex items-center justify-between gap-2">
+									<div className="flex items-center justify-between gap-1.5">
 										<select
 											value={selectedNavNode.floorTag}
 											onChange={(e) => {
@@ -3220,7 +3530,7 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 													};
 												});
 											}}
-											className="rounded border border-stone-600 bg-stone-900 px-2 py-1 text-xs text-stone-100"
+											className="rounded border border-stone-600 bg-stone-900 px-1.5 py-0.5 text-[11px] text-stone-100"
 										>
 											<option value="ground">ground</option>
 											<option value="upper">upper</option>
@@ -3235,7 +3545,7 @@ export const HouseGeometryEditor: React.FC<HouseGeometryEditorProps> = ({
 													prev === selectedNavNode.id ? null : selectedNavNode.id,
 												)
 											}
-											className={`rounded px-2.5 py-1 text-xs font-semibold ${
+											className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
 												connectSourceNodeId === selectedNavNode.id
 													? "bg-rose-500 text-white"
 													: "bg-sky-600 text-white hover:bg-sky-500"

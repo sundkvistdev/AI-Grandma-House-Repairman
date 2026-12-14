@@ -1,0 +1,32 @@
+{
+	"id": "on_breaker_toggle",
+	"name": "Main Breaker State Sync",
+	"description": "Synchronizes exterior utility meter LED and notifies player when the main breaker is switched.",
+	"steps": [
+		{
+			"type": "read_solver",
+			"query": "mains_on",
+			"storeSignal": "mains_on"
+		},
+		{
+			"type": "if",
+			"signal": "mains_on",
+			"operator": "==",
+			"operand": true,
+			"thenSteps": [
+				{
+					"type": "hint",
+					"message": "Main Breaker ON — 230V AC supply bus live.",
+					"timeoutSec": 2.4
+				}
+			],
+			"elseSteps": [
+				{
+					"type": "hint",
+					"message": "Main Breaker OFF — house circuits isolated.",
+					"timeoutSec": 2.4
+				}
+			]
+		}
+	]
+}

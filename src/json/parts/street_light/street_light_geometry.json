@@ -1,0 +1,128 @@
+{
+	"hitboxSize": [0.7, 4.2, 0.7],
+	"terminalPostMode": "none",
+	"colliders": [
+		{
+			"id": "lamp_post_col",
+			"label": "Lamp Post Collider",
+			"enabled": true,
+			"pos": [0, 1.6, 0],
+			"size": [0.42, 3.2, 0.42]
+		}
+	],
+	"elements": [
+		{
+			"id": "plinth_base",
+			"label": "Cast Plinth Base",
+			"role": "base",
+			"shape": "cylinder",
+			"material": "ironRustic",
+			"pos": [0, 0.16, 0],
+			"radiusTop": 0.17,
+			"radiusBottom": 0.25,
+			"height": 0.32,
+			"segments": 10,
+			"castShadow": true
+		},
+		{
+			"id": "post_shaft",
+			"label": "Fluted Post Column",
+			"role": "base",
+			"shape": "cylinder",
+			"material": "ironRustic",
+			"pos": [0, 1.9, 0],
+			"radiusTop": 0.065,
+			"radiusBottom": 0.105,
+			"height": 3.4,
+			"segments": 10,
+			"castShadow": true
+		},
+		{
+			"id": "collar_ring",
+			"label": "Post Collar",
+			"role": "base",
+			"shape": "cylinder",
+			"material": "brassPolished",
+			"pos": [0, 3.55, 0],
+			"radiusTop": 0.12,
+			"radiusBottom": 0.09,
+			"height": 0.09,
+			"segments": 12
+		},
+		{
+			"id": "lantern_cage",
+			"label": "Carved Lantern Cage (CSG)",
+			"role": "base",
+			"shape": "box",
+			"material": "ironRustic",
+			"pos": [0, 3.84, 0],
+			"size": [0.38, 0.46, 0.38],
+			"csgRecipe": [
+				{
+					"op": "subtract",
+					"operand": {
+						"kind": "box",
+						"size": [0.28, 0.36, 0.44]
+					}
+				},
+				{
+					"op": "subtract",
+					"operand": {
+						"kind": "box",
+						"size": [0.44, 0.36, 0.28]
+					}
+				}
+			],
+			"castShadow": true
+		},
+		{
+			"id": "lantern_cap",
+			"label": "Lantern Finial Roof",
+			"role": "base",
+			"shape": "cone",
+			"material": "ironRustic",
+			"pos": [0, 4.19, 0],
+			"radiusBottom": 0.28,
+			"height": 0.26,
+			"segments": 8,
+			"castShadow": true
+		}
+	],
+	"subparts": [
+		{
+			"id": "street_lamp_bulb",
+			"label": "Lantern Mantle Bulb",
+			"type": "subpart",
+			"template": "indicator_bulb",
+			"pos": [0, 3.84, 0],
+			"signalBindingIn": "street_light_on",
+			"templateArgs": {
+				"radius": 0.11,
+				"offColor": "#453a2a",
+				"onColor": "#ffd182",
+				"emissiveIntensity": 2.4,
+				"bezelColor": "brassPolished"
+			}
+		},
+		{
+			"id": "street_lamp_emitter",
+			"label": "Streetlight Emitter",
+			"type": "subpart",
+			"template": "light_source",
+			"pos": [0, 3.74, 0],
+			"signalBindingIn": "street_light_on",
+			"templateArgs": {
+				"lightType": "point",
+				"color": "#ffbd66",
+				"intensity": 22.0,
+				"distance": 20.0,
+				"decay": 1.5,
+				"watts": 120,
+				"castShadow": false,
+				"flareEnabled": true,
+				"flareSize": 0.78,
+				"flareColor": "#ffca7a"
+			}
+		}
+	]
+}

@@ -142,8 +142,17 @@ export const GameApp: React.FC = () => {
 	const [elapsedSec, setElapsedSec] = useState<number>(0);
 	const [activeContextMessage, setActiveContextMessage] = useState<RoutineSystemTypes.ActiveContextMessage | null>(null);
 	const [activeHint, setActiveHint] = useState<RoutineSystemTypes.ActiveHintMessage | null>(null);
+	const [routineSignals, setRoutineSignals] = useState<Record<string, RoutineSystemTypes.RoutineSignalValue>>({
+		street_light_on: true,
+		front_door_open: false,
+		mains_on: true,
+	});
+	const [scopedRoutineSignals, setScopedRoutineSignals] = useState<
+		Record<string, Record<string, RoutineSystemTypes.RoutineSignalValue>>
+	>({});
 	const routineSystemRef = useRef<RoutineSystem | null>(null);
 	const hintTimerRef = useRef<number | null>(null);
+	const prevCompletedTasksRef = useRef<number>(0);
 	const [outcomeResult, setOutcomeResult] = useState<{
 		victory: boolean;
 		reason: string;
@@ -219,9 +228,163 @@ export const GameApp: React.FC = () => {
 		if (!routineSystemRef.current) {
 			routineSystemRef.current = new RoutineSystem();
 		}
-		routineSystemRef.current.setHandlers({
-			rotateObject: (targetId, rotDeg, mode) => {
-				viewportRef.current?.rotateTargetObjectDegrees(targetId, rotDeg, mode);
+		const rs = routineSystemRef.current;
+		rs.setSignal("street_light_on", true);
+		rs.setSignal("front_door_open", false);
+		rs.setSignal("mains_on", true);
+
+		rs.setHandlers({
+			rotateObject: (targetId, rotDeg, mode, context) => {
+				viewportRef.current?.rotateTargetObjectDegrees(targetId, rotDeg, mode, context);
+			},
+			moveObject: (targetId, pos, mode, context) => {
+				viewportRef.current?.moveTargetObject(targetId, pos, mode, context);
+			},
+			setObjectVisible: (targetId, visible, context) => {
+				viewportRef.current?.setTargetObjectVisible(targetId, visible, context);
+			},
+			querySolver: (query, targetId) => {
+				const s = stateRef.current;
+				const brk = s.fixtures.find((f) => f.kind === "breaker");
+				const mainsLive = Boolean(brk?.leftRockerOn && !brk?.exploded);
+				if (query === "mains_on") return mainsLive;
+				if (query === "total_watts") return Number(s.simResult.totalLoadWatts.toFixed(1));
+				if (query === "total_amps") {
+					let totalA = 0;
+					for (const ls of Object.values(s.simResult.lamps)) totalA += ls.currentA;
+					for (const ap of Object.values(s.simResult.appliances)) totalA += ap.currentA;
+					return Number(totalA.toFixed(2));
+				}
+				if (query === "short_circuit") return s.simResult.shortCircuitDetected;
+				if (query === "hazard_count") return s.simResult.hazards.length;
+				if (query === "room_name") return s.room;
+				if (query === "player_cash") return Number(s.cash.toFixed(0));
+				if (query === "tasks_completed") {
+					return CircuitSolver.evaluateMissionTasks(
+						s.missionTasks,
+						s.fixtures,
+						s.cables,
+						s.grandmaPassed,
+					).filter((t) => t.completed).length;
+				}
+				if (query === "time_of_day") return s.timeOfDay;
+				if (targetId) {
+					const fx = s.fixtures.find((f) => f.id === targetId);
+					if (query === "fixture_voltage") {
+						return (
+							s.simResult.lamps[targetId]?.terminalVoltageDiffV ??
+							s.simResult.appliances[targetId]?.terminalVoltageDiffV ??
+							s.simResult.outlets[targetId]?.terminalVoltageDiffV ??
+							(s.simResult.switches[targetId]?.livePresent ? 230 : 0)
+						);
+					}
+					if (query === "fixture_current") {
+						return (
+							s.simResult.lamps[targetId]?.currentA ??
+							s.simResult.appliances[targetId]?.currentA ??
+							0
+						);
+					}
+					if (query === "fixture_lit") return Boolean(s.simResult.lamps[targetId]?.lit);
+					if (query === "fixture_switch_on") return Boolean(fx?.leftRockerOn);
+					if (query === "fixture_cover_removed") return Boolean(fx?.coverRemoved);
+				}
+				return 0;
+			},
+			toggleFixtureSwitch: (fixtureId, rocker, state) => {
+				setFixtures((prev) =>
+					prev.map((f) => {
+						if (f.id !== fixtureId) return f;
+						const nextL = rocker === "right" ? f.leftRockerOn : (state ?? !f.leftRockerOn);
+						const nextR = rocker === "left" ? f.rightRockerOn : (state ?? !f.rightRockerOn);
+						return { ...f, leftRockerOn: nextL, rightRockerOn: nextR };
+					}),
+				);
+				soundRef.current?.playSwitchClick(true);
+			},
+			setBreaker: (on) => {
+				setFixtures((prev) =>
+					prev.map((f) => (f.kind === "breaker" ? { ...f, leftRockerOn: on } : f)),
+				);
+				soundRef.current?.playSwitchClick(on);
+			},
+			setSubpartSignal: (targetId, signal, value, context) => {
+				viewportRef.current?.setPropSubpartSignal(targetId, signal, value, context);
+			},
+			playSound: (soundId) => {
+				const snd = soundRef.current;
+				if (!snd) return;
+				if (soundId === "door" || soundId === "door_open") snd.playDoorOpen();
+				else if (soundId === "spark" || soundId === "thunder") snd.playExplosion();
+				else if (soundId === "cash" || soundId === "cash_register" || soundId === "success_chime") {
+					snd.playSuccessChime();
+				} else if (soundId === "buzz" || soundId === "short_zap" || soundId === "grandma_gasp") {
+					snd.playElectricShock();
+				} else if (soundId === "breaker" || soundId === "switch_off") snd.playSwitchClick(false);
+				else if (soundId === "screw_turn") snd.playScrewTurn();
+				else if (soundId === "hammer_thud") snd.playHammerThud();
+				else if (soundId === "wire_snap") snd.playWireSnap();
+				else if (soundId === "multimeter_beep") snd.playMultimeterBeep();
+				else if (soundId === "cable_tag") snd.playCableTag();
+				else if (soundId === "footstep") snd.playFootstep();
+				else snd.playSwitchClick(true);
+			},
+			spawnFx: (fxKind, targetId, pos) => {
+				const targetFx = targetId ? stateRef.current.fixtures.find((f) => f.id === targetId) : null;
+				const fxPos = pos
+					? { x: pos[0], y: pos[1], z: pos[2] }
+					: targetFx?.position ?? viewportRef.current?.getPlayerPose().position;
+				if (fxPos) {
+					if (fxKind === "sparks") viewportRef.current?.triggerShockFx(fxPos);
+					else viewportRef.current?.triggerExplosionFx(fxPos);
+				}
+			},
+			setTimeOfDay: (mode) => {
+				setTimeOfDay((prev) => (mode === "toggle" ? (prev === "night" ? "day" : "night") : mode));
+			},
+			giveCash: (amount) => {
+				setCash((prev) => Math.max(0, prev + amount));
+			},
+			giveItem: (kind, itemId, quantity) => {
+				setInventory((prev) =>
+					InventoryManager.addItem(
+						prev,
+						{
+							kind,
+							itemId,
+							label: itemId,
+							quantity,
+							wear: 0,
+						},
+						() => nextUid(kind),
+					),
+				);
+			},
+			openUi: (screen) => {
+				setShopOpen(screen === "shop");
+				setSettingsOpen(screen === "settings");
+				setDevEditorOpen(screen === "developer");
+			},
+			teleportPlayer: (pos) => {
+				const pose = viewportRef.current?.getPlayerPose();
+				viewportRef.current?.setPlayerPose({
+					position: { x: pos[0], y: pos[1], z: pos[2] },
+					yaw: pose?.yaw ?? 0,
+					pitch: pose?.pitch ?? 0,
+				});
+			},
+			onSignalChange: (sig, val, scopeId) => {
+				if (scopeId) {
+					setScopedRoutineSignals((prev) => ({
+						...prev,
+						[scopeId]: {
+							...(prev[scopeId] ?? {}),
+							[sig]: val,
+						},
+					}));
+				} else {
+					setRoutineSignals((prev) => ({ ...prev, [sig]: val }));
+				}
 			},
 			onContextMessage: (msg) => {
 				setActiveContextMessage(msg);
@@ -236,12 +399,27 @@ export const GameApp: React.FC = () => {
 				}, Math.max(250, hint.timeoutSec * 1000));
 			},
 		});
+
+		let cancelled = false;
+		void DeveloperContentStore.hydrateFromIndexedDb().then((res) => {
+			if (cancelled || !res.hasContent) return;
+			ElectricalCatalog.reloadRegistry();
+			HouseLayout.setActiveHouse(HouseLayout.getActiveHouseId());
+			GrandmaPathfinder.invalidateCache();
+			routineSystemRef.current?.reloadRoutines();
+			setCatalogRevision((c) => c + 1);
+			setHouseRevision((h) => h + 1);
+			viewportRef.current?.reloadHouseBundle();
+		});
+
 		return () => {
+			cancelled = true;
+			routineSystemRef.current?.disposePendingWaits();
 			if (hintTimerRef.current !== null) {
 				window.clearTimeout(hintTimerRef.current);
 			}
 		};
-	}, []);
+	}, [nextUid]);
 
 	const showWarningToast = useCallback((text: string) => {
 		transientWarningRef.current = { text, expiresAt: performance.now() + 2400 };
@@ -307,6 +485,7 @@ export const GameApp: React.FC = () => {
 			document.activeElement.blur();
 		}
 		setGameState("playing");
+		routineSystemRef.current?.executeRoutine("on_shift_start");
 		window.setTimeout(() => viewportRef.current?.requestPointerLockSafe(), 30);
 	}, []);
 
@@ -664,8 +843,8 @@ export const GameApp: React.FC = () => {
 				triggerGrandmaInspection();
 			},
 
-			onInteractRoutineTarget: (routineId) => {
-				routineSystemRef.current?.executeRoutine(routineId);
+			onInteractRoutineTarget: (routineId, context) => {
+				routineSystemRef.current?.executeRoutine(routineId, undefined, 0, context);
 			},
 
 			onInteractCable: (cableId, button) => {
@@ -754,6 +933,7 @@ export const GameApp: React.FC = () => {
 								f.kind === "breaker" ? { ...f, leftRockerOn: false } : f,
 							),
 						);
+						routineSystemRef.current?.executeRoutine("on_short_circuit");
 					}
 				}
 
@@ -1104,7 +1284,13 @@ export const GameApp: React.FC = () => {
 						const partGeo = ElectricalCatalog.getGeometryForFixture(fx);
 						const interactInfo = PartSubpartUtils.extractPartInteractableInfo(partMeta, partGeo);
 						if (interactInfo?.enabled && interactInfo.routineId) {
-							routineSystemRef.current?.executeRoutine(interactInfo.routineId);
+							routineSystemRef.current?.executeRoutine(interactInfo.routineId, undefined, 0, {
+								scopeId: `fixture:${fx.id}`,
+								partInstanceId: fx.id,
+								fixtureId: fx.id,
+								partAssetId: fx.subType,
+								room: fx.room,
+							});
 						}
 					}
 					if (fx.kind === "breaker") {
@@ -1113,6 +1299,8 @@ export const GameApp: React.FC = () => {
 							prev.map((f) => (f.id === fx.id ? { ...f, leftRockerOn: nextOn } : f)),
 						);
 						soundRef.current?.playSwitchClick(nextOn);
+						routineSystemRef.current?.setSignal("mains_on", nextOn);
+						routineSystemRef.current?.executeRoutine("on_breaker_toggle");
 						return;
 					}
 					if (fx.kind === "switch") {
@@ -1207,6 +1395,15 @@ export const GameApp: React.FC = () => {
 		};
 	}, [finalizeGrandmaInspection, nextUid, showWarningToast, triggerGrandmaInspection]);
 
+	// Track newly verified mission tasks via RoutineSystem
+	useEffect(() => {
+		const completedCount = taskStatuses.filter((t) => t.completed).length;
+		if (gameState === "playing" && completedCount > prevCompletedTasksRef.current) {
+			routineSystemRef.current?.executeRoutine("on_task_completed");
+		}
+		prevCompletedTasksRef.current = completedCount;
+	}, [taskStatuses, gameState]);
+
 	// Push React state changes into the isolated Three.js viewport without recreating the canvas
 	useEffect(() => {
 		const selItem = inventory.find((i) => i.uid === selectedInventoryUid) ?? null;
@@ -1233,6 +1430,8 @@ export const GameApp: React.FC = () => {
 			grandmaShocked,
 			graphicsSettings,
 			houseRevision,
+			routineSignals,
+			scopedRoutineSignals,
 		});
 	}, [
 		gameState,
@@ -1257,6 +1456,8 @@ export const GameApp: React.FC = () => {
 		grandmaShocked,
 		graphicsSettings,
 		houseRevision,
+		routineSignals,
+		scopedRoutineSignals,
 	]);
 
 	// Sync single active KeybindManager group + cutscene priority layer automatically
@@ -2052,12 +2253,22 @@ export const GameApp: React.FC = () => {
 						ElectricalCatalog.reloadRegistry();
 						setCatalogRevision((r) => r + 1);
 						setHouseRevision((r) => r + 1);
+						viewportRef.current?.reloadHouseBundle();
 					}}
 					onMissionSaved={() => {
 						setCatalogRevision((r) => r + 1);
 					}}
 					onRoutineSaved={() => {
 						routineSystemRef.current?.reloadRoutines();
+					}}
+					onBundleImported={() => {
+						ElectricalCatalog.reloadRegistry();
+						routineSystemRef.current?.reloadRoutines();
+						HouseLayout.setActiveHouse(HouseLayout.getActiveHouseId());
+						GrandmaPathfinder.invalidateCache();
+						setCatalogRevision((r) => r + 1);
+						setHouseRevision((r) => r + 1);
+						viewportRef.current?.reloadHouseBundle();
 					}}
 					onPlaytestMission={(targetMissionId) => {
 						setDevEditorOpen(false);

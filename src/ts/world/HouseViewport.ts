@@ -13,12 +13,12 @@ import { GraphicsSettings } from "../simulation/GraphicsSettings";
 import { GraphicsSettingsTypes } from "../simulation/GraphicsSettingsTypes";
 import { HouseMaterials, HouseMaterialPalette } from "./HouseMaterials";
 import { HouseBuilder } from "./HouseBuilder";
-import { FixtureMeshes, FixtureVisualHandle } from "./FixtureMeshes";
+import { FixtureMeshes, FixtureVisualHandle, PropVisualHandle } from "./FixtureMeshes";
 import { GrandmaActor, GrandmaActorHandle } from "./GrandmaActor";
 import { SparkPool } from "./SparkPool";
-import { PartSubpartEngine } from "./PartSubpartEngine";
 import { KeybindManager } from "../input/KeybindManager";
 import { RotationDegreesUtils } from "../simulation/RotationDegreesUtils";
+import { RoutineSystemTypes } from "../simulation/RoutineSystemTypes";
 
 export interface CrosshairTargetInfo {
 	label: string;
@@ -44,7 +44,10 @@ export interface HouseViewportCallbacks {
 		slotId: string | undefined,
 		button: "left" | "right",
 	) => void;
-	onInteractRoutineTarget?: (routineId: string, targetId?: string) => void;
+	onInteractRoutineTarget?: (
+		routineId: string,
+		context?: RoutineSystemTypes.RoutineExecutionContext,
+	) => void;
 	onInteractGrandma: () => void;
 	onToggleHeadlamp: () => void;
 	onToggleTimeOfDay: () => void;
@@ -74,6 +77,8 @@ export interface ViewportExternalState {
 	grandmaShocked: boolean;
 	graphicsSettings: GraphicsSettingsTypes.GraphicsSettings;
 	houseRevision?: number;
+	routineSignals?: Record<string, number | boolean | string>;
+	scopedRoutineSignals?: Record<string, Record<string, number | boolean | string>>;
 }
 
 interface GrandmaSegment {
@@ -100,6 +105,65 @@ function findInteractableMetaObject(obj: THREE.Object3D | null): THREE.Object3D 
 	return null;
 }
 
+function extractRoutineExecutionContext(
+	hitObj: THREE.Object3D | null,
+	metaObj: THREE.Object3D | null,
+): RoutineSystemTypes.RoutineExecutionContext {
+	let propId: string | undefined;
+	let fixtureId: string | undefined;
+	let partAssetId: string | undefined;
+	let subpartPath: string | undefined;
+	let subpartId: string | undefined;
+
+	let cur: THREE.Object3D | null = hitObj ?? metaObj;
+	while (cur) {
+		const ud = cur.userData ?? {};
+		if (!subpartPath && typeof ud.partSubPath === "string") {
+			subpartPath = ud.partSubPath;
+		}
+		if (!subpartId && typeof ud.partSubPath === "string" && typeof ud.routineTargetId === "string") {
+			subpartId = ud.routineTargetId;
+		}
+		if (!propId && typeof ud.propId === "string") {
+			propId = ud.propId;
+		}
+		if (!fixtureId && typeof ud.fixtureId === "string") {
+			fixtureId = ud.fixtureId;
+		}
+		if (!partAssetId && typeof ud.partAssetId === "string") {
+			partAssetId = ud.partAssetId;
+		}
+		cur = cur.parent;
+	}
+
+	const fallbackTargetId =
+		typeof metaObj?.userData?.routineTargetId === "string"
+			? metaObj.userData.routineTargetId
+			: undefined;
+	const partInstanceId = propId ?? fixtureId ?? fallbackTargetId;
+	const scopeId = propId
+		? `part:${propId}`
+		: fixtureId
+			? `fixture:${fixtureId}`
+			: partInstanceId
+				? `part:${partInstanceId}`
+				: undefined;
+
+	const worldPos = new THREE.Vector3();
+	(metaObj ?? hitObj)?.getWorldPosition(worldPos);
+	const room = HouseLayout.getRoomAt({ x: worldPos.x, y: worldPos.y, z: worldPos.z });
+
+	return {
+		scopeId,
+		partInstanceId,
+		partAssetId,
+		fixtureId,
+		subpartId,
+		subpartPath,
+		room,
+	};
+}
+
 function buildArchitecturalCurvePath(points: THREE.Vector3[]): THREE.CurvePath<THREE.Vector3> {
 	const path = new THREE.CurvePath<THREE.Vector3>();
 	for (let i = 1; i < points.length; i++) {
@@ -123,8 +187,6 @@ export class HouseViewport {
 
 	private readonly hemiLight: THREE.HemisphereLight;
 	private readonly skyKeyLight: THREE.DirectionalLight;
-	private readonly streetRimLight: THREE.PointLight;
-	private readonly streetFlareSprite: THREE.Sprite;
 	private readonly headlamp: THREE.SpotLight;
 
 	private composer: EffectComposer | null = null;
@@ -134,9 +196,17 @@ export class HouseViewport {
 	private houseRoot: THREE.Group;
 	private surfaceMeshes: THREE.Mesh[];
 	private interactableHouseMeshes: THREE.Object3D[];
+	private propHandles: PropVisualHandle[] = [];
 	private slotRings: Map<string, THREE.Mesh>;
 	private frontDoorPivot: THREE.Group;
 	private frontDoorAngle = 0;
+	private frontDoorOpen = false;
+	private routineSignals: Record<string, number | boolean | string> = {
+		street_light_on: true,
+		mains_on: true,
+		front_door_open: false,
+	};
+	private scopedRoutineSignals: Record<string, Record<string, number | boolean | string>> = {};
 	private readonly houseHoverOutline: THREE.LineSegments;
 
 	private readonly fixtureGroup = new THREE.Group();
@@ -279,23 +349,6 @@ export class HouseViewport {
 		}
 		this.scene.add(this.skyKeyLight);
 
-		this.streetRimLight = new THREE.PointLight(0xffb85c, 0.95, 11, 2);
-		this.streetRimLight.position.set(-5.2, 3.6, 6.4);
-		this.scene.add(this.streetRimLight);
-
-		const streetFlareMat = new THREE.SpriteMaterial({
-			map: PartSubpartEngine.getSharedFlareTexture(),
-			color: new THREE.Color(0xffca7a),
-			transparent: true,
-			opacity: 0.36,
-			blending: THREE.AdditiveBlending,
-			depthWrite: false,
-		});
-		this.streetFlareSprite = new THREE.Sprite(streetFlareMat);
-		this.streetFlareSprite.position.set(-5.2, 3.85, 6.4);
-		this.streetFlareSprite.scale.set(0.75, 0.75, 1);
-		this.scene.add(this.streetFlareSprite);
-
 		this.palette = HouseMaterials.create(this.renderer, this.isSoftwareGl);
 
 		// Brighter, warmer, flimsy incandescent headlamp with realistic projector cookie
@@ -306,10 +359,11 @@ export class HouseViewport {
 		this.camera.add(this.headlamp);
 		this.camera.add(this.headlamp.target);
 
-		const builtHouse = HouseBuilder.build(this.palette);
+		const builtHouse = HouseBuilder.build(this.palette, undefined, true);
 		this.houseRoot = builtHouse.root;
 		this.surfaceMeshes = builtHouse.surfaceMeshes;
 		this.interactableHouseMeshes = builtHouse.interactableHouseMeshes;
+		this.propHandles = builtHouse.propHandles;
 		this.slotRings = builtHouse.slotRings;
 		this.frontDoorPivot = builtHouse.frontDoorPivot;
 		this.scene.add(this.houseRoot);
@@ -426,7 +480,6 @@ export class HouseViewport {
 			this.hemiLight.intensity = 0.14;
 			this.skyKeyLight.color.setHex(0xeef4fc);
 			this.skyKeyLight.intensity = 0.36;
-			this.streetRimLight.intensity = 0.05;
 			this.renderer.toneMappingExposure = 1.05;
 		} else {
 			this.scene.background = new THREE.Color(0x04060b);
@@ -438,7 +491,6 @@ export class HouseViewport {
 			this.hemiLight.intensity = 0.06;
 			this.skyKeyLight.color.setHex(0x7aa4e0);
 			this.skyKeyLight.intensity = 0.14;
-			this.streetRimLight.intensity = 0.55;
 			this.renderer.toneMappingExposure = 1.02;
 		}
 	}
@@ -491,11 +543,6 @@ export class HouseViewport {
 				this.bloomPass.threshold = nextGraphics.bloomThreshold;
 			}
 		}
-
-		const nightMode = this.externalState.timeOfDay === "night";
-		this.streetFlareSprite.visible = nextGraphics.flaresEnabled && nightMode;
-		(this.streetFlareSprite.material as THREE.SpriteMaterial).opacity =
-			0.85 * nextGraphics.flareIntensity;
 	}
 
 	public reloadHouseBundle(): void {
@@ -507,10 +554,11 @@ export class HouseViewport {
 				}
 			});
 		}
-		const builtHouse = HouseBuilder.build(this.palette);
+		const builtHouse = HouseBuilder.build(this.palette, undefined, true);
 		this.houseRoot = builtHouse.root;
 		this.surfaceMeshes = builtHouse.surfaceMeshes;
 		this.interactableHouseMeshes = builtHouse.interactableHouseMeshes;
+		this.propHandles = builtHouse.propHandles;
 		this.slotRings = builtHouse.slotRings;
 		this.frontDoorPivot = builtHouse.frontDoorPivot;
 		this.scene.add(this.houseRoot);
@@ -521,11 +569,24 @@ export class HouseViewport {
 		GrandmaPathfinder.invalidateCache();
 		this.rebuildFixtures();
 		this.rebuildCables();
+		for (const ph of this.propHandles) {
+			const scoped =
+				this.scopedRoutineSignals[`part:${ph.propId}`] ??
+				this.scopedRoutineSignals[ph.propId];
+			FixtureMeshes.syncPropVisuals(ph, this.routineSignals, true, this.graphicsSettings, scoped);
+		}
 		GrandmaActor.setSleepingPose(this.grandmaHandle.group);
 	}
 
 	public syncExternalState(next: ViewportExternalState): void {
 		this.externalState = next;
+		if (next.routineSignals) {
+			this.routineSignals = { ...next.routineSignals };
+			this.frontDoorOpen = Boolean(next.routineSignals.front_door_open);
+		}
+		if (next.scopedRoutineSignals) {
+			this.scopedRoutineSignals = { ...next.scopedRoutineSignals };
+		}
 		const revChanged = next.houseRevision !== undefined && next.houseRevision !== this.lastHouseRevision;
 		const idChanged = HouseLayout.getActiveHouseId() !== this.lastActiveHouseId;
 		if (revChanged || idChanged) {
@@ -536,6 +597,12 @@ export class HouseViewport {
 		this.applyLightingMode(next.timeOfDay);
 		if (next.graphicsSettings) {
 			this.applyGraphicsSettings(next.graphicsSettings);
+		}
+		for (const ph of this.propHandles) {
+			const scoped =
+				this.scopedRoutineSignals[`part:${ph.propId}`] ??
+				this.scopedRoutineSignals[ph.propId];
+			FixtureMeshes.syncPropVisuals(ph, this.routineSignals, true, this.graphicsSettings, scoped);
 		}
 
 		const fixSig = next.fixtures
@@ -589,6 +656,11 @@ export class HouseViewport {
 				shadowLampBudget--;
 			}
 
+			const localFxSignals =
+				this.scopedRoutineSignals[`fixture:${f.id}`] ??
+				this.scopedRoutineSignals[`part:${f.id}`] ??
+				this.scopedRoutineSignals[f.id];
+
 			FixtureMeshes.syncFixtureVisuals(
 				handle,
 				f,
@@ -597,6 +669,7 @@ export class HouseViewport {
 				this.graphicsSettings,
 				allowShadowCast,
 				allowLightEmission,
+				localFxSignals,
 			);
 			if (f.slotId) {
 				const ring = this.slotRings.get(f.slotId);
@@ -636,12 +709,12 @@ export class HouseViewport {
 			this.camera.lookAt(0, 1.3, 7.0);
 		} else if (!next.cutsceneActive && this.grandmaTourRunning) {
 			this.grandmaTourRunning = false;
-			this.frontDoorAngle = 0;
-			this.frontDoorPivot.rotation.y = 0;
+			this.frontDoorAngle = this.frontDoorOpen ? -1.43 : 0;
+			this.frontDoorPivot.rotation.y = this.frontDoorAngle;
 		} else if (!next.cutsceneActive && next.gameState !== "gameover") {
 			GrandmaActor.setSleepingPose(this.grandmaHandle.group);
-			this.frontDoorAngle = 0;
-			this.frontDoorPivot.rotation.y = 0;
+			this.frontDoorAngle = this.frontDoorOpen ? -1.43 : 0;
+			this.frontDoorPivot.rotation.y = this.frontDoorAngle;
 		}
 	}
 
@@ -835,32 +908,172 @@ export class HouseViewport {
 		}
 	}
 
-	public rotateTargetObjectDegrees(
+	private findScopedTargetObjects(
 		targetId: string,
-		rotDeg: [number, number, number],
-		mode: "set" | "add" = "set",
-	): boolean {
-		const rx = RotationDegreesUtils.degToRad(rotDeg[0]);
-		const ry = RotationDegreesUtils.degToRad(rotDeg[1]);
-		const rz = RotationDegreesUtils.degToRad(rotDeg[2]);
-		let touched = false;
+		context?: RoutineSystemTypes.RoutineExecutionContext,
+	): THREE.Object3D[] {
+		const results: THREE.Object3D[] = [];
+		const ownerId = context?.partInstanceId ?? context?.fixtureId;
+		if (ownerId) {
+			const ownerGroup =
+				this.propHandles.find((p) => p.propId === ownerId)?.group ??
+				this.fixtureHandles.get(ownerId)?.group;
+			if (ownerGroup) {
+				ownerGroup.traverse((obj) => {
+					if (obj.userData?.routineTargetId === targetId || obj.userData?.fixtureId === targetId) {
+						results.push(obj);
+					}
+				});
+				if (results.length > 0) {
+					return results;
+				}
+			}
+		}
 		const visit = (rootObj: THREE.Object3D) => {
 			rootObj.traverse((obj) => {
 				if (obj.userData?.routineTargetId === targetId || obj.userData?.fixtureId === targetId) {
-					if (mode === "add") {
-						obj.rotation.x += rx;
-						obj.rotation.y += ry;
-						obj.rotation.z += rz;
-					} else {
-						obj.rotation.set(rx, ry, rz);
-					}
-					touched = true;
+					results.push(obj);
 				}
 			});
 		};
 		visit(this.houseRoot);
 		visit(this.fixtureGroup);
-		return touched;
+		return results;
+	}
+
+	public rotateTargetObjectDegrees(
+		targetId: string,
+		rotDeg: [number, number, number],
+		mode: "set" | "add" = "set",
+		context?: RoutineSystemTypes.RoutineExecutionContext,
+	): boolean {
+		const rx = RotationDegreesUtils.degToRad(rotDeg[0]);
+		const ry = RotationDegreesUtils.degToRad(rotDeg[1]);
+		const rz = RotationDegreesUtils.degToRad(rotDeg[2]);
+		const matches = this.findScopedTargetObjects(targetId, context);
+		for (const obj of matches) {
+			if (mode === "add") {
+				obj.rotation.x += rx;
+				obj.rotation.y += ry;
+				obj.rotation.z += rz;
+			} else {
+				obj.rotation.set(rx, ry, rz);
+			}
+		}
+		if (targetId === "frontDoor") {
+			this.frontDoorOpen = Math.abs(rotDeg[1]) > 15;
+			this.frontDoorAngle = this.frontDoorPivot.rotation.y;
+		}
+		return matches.length > 0;
+	}
+
+	public moveTargetObject(
+		targetId: string,
+		pos: [number, number, number],
+		mode: "set" | "add" = "set",
+		context?: RoutineSystemTypes.RoutineExecutionContext,
+	): boolean {
+		const matches = this.findScopedTargetObjects(targetId, context);
+		for (const obj of matches) {
+			if (mode === "add") {
+				obj.position.x += pos[0];
+				obj.position.y += pos[1];
+				obj.position.z += pos[2];
+			} else {
+				obj.position.set(pos[0], pos[1], pos[2]);
+			}
+		}
+		return matches.length > 0;
+	}
+
+	public setTargetObjectVisible(
+		targetId: string,
+		visible: boolean,
+		context?: RoutineSystemTypes.RoutineExecutionContext,
+	): boolean {
+		const matches = this.findScopedTargetObjects(targetId, context);
+		for (const obj of matches) {
+			obj.visible = visible;
+		}
+		return matches.length > 0;
+	}
+
+	public setPropSubpartSignal(
+		targetId: string,
+		signal: string,
+		value: number | boolean | string,
+		context?: RoutineSystemTypes.RoutineExecutionContext,
+	): void {
+		const ownerId = context?.partInstanceId ?? context?.fixtureId;
+		const resolvedTarget =
+			targetId === "@self" || targetId === "@part" || targetId === "@fixture"
+				? ownerId ?? targetId
+				: targetId;
+
+		let matchedPropOrFixture = false;
+		for (const ph of this.propHandles) {
+			if (ph.propId === resolvedTarget || (!ownerId && ph.partId === resolvedTarget)) {
+				if (!ph.signalOverrides) {
+					ph.signalOverrides = {};
+				}
+				ph.signalOverrides[signal] = value;
+				const scopeKey = `part:${ph.propId}`;
+				this.scopedRoutineSignals[scopeKey] = {
+					...(this.scopedRoutineSignals[scopeKey] ?? {}),
+					[signal]: value,
+				};
+				FixtureMeshes.syncPropVisuals(
+					ph,
+					this.routineSignals,
+					true,
+					this.graphicsSettings,
+					this.scopedRoutineSignals[scopeKey],
+				);
+				matchedPropOrFixture = true;
+			}
+		}
+		const fxHandle = this.fixtureHandles.get(resolvedTarget);
+		if (fxHandle) {
+			if (!fxHandle.signalOverrides) {
+				fxHandle.signalOverrides = {};
+			}
+			fxHandle.signalOverrides[signal] = value;
+			const fx = this.externalState.fixtures.find((f) => f.id === resolvedTarget);
+			if (fx) {
+				const scopeKey = `fixture:${fx.id}`;
+				this.scopedRoutineSignals[scopeKey] = {
+					...(this.scopedRoutineSignals[scopeKey] ?? {}),
+					[signal]: value,
+				};
+				const lampSim = this.externalState.simResult.lamps[fx.id];
+				const appSim = this.externalState.simResult.appliances[fx.id];
+				const outSim = this.externalState.simResult.outlets[fx.id];
+				const swSim = this.externalState.simResult.switches[fx.id];
+				FixtureMeshes.syncFixtureVisuals(
+					fxHandle,
+					fx,
+					{
+						voltageV:
+							lampSim?.terminalVoltageDiffV ??
+							appSim?.terminalVoltageDiffV ??
+							outSim?.terminalVoltageDiffV ??
+							(swSim?.livePresent ? 230 : 0),
+						currentA: lampSim?.currentA ?? appSim?.currentA ?? 0,
+						brightness: lampSim?.brightness ?? (appSim?.heatingActive ? 1 : 0),
+						heatingActive: Boolean(appSim?.heatingActive),
+					},
+					fx.exploded,
+					this.graphicsSettings,
+					false,
+					true,
+					this.scopedRoutineSignals[scopeKey],
+				);
+			}
+			matchedPropOrFixture = true;
+		}
+		if (!matchedPropOrFixture && !ownerId) {
+			this.routineSignals[signal] = value;
+		}
 	}
 
 	private handleResize(): void {
@@ -1036,6 +1249,7 @@ export class HouseViewport {
 			outlineColor: string;
 			routineId?: string;
 			targetId?: string;
+			context?: RoutineSystemTypes.RoutineExecutionContext;
 		} | null;
 		surfaceHit: { point: THREE.Vector3; normal: THREE.Vector3; slotId?: string } | null;
 	} {
@@ -1101,20 +1315,20 @@ export class HouseViewport {
 			outlineColor: string;
 			routineId?: string;
 			targetId?: string;
+			context?: RoutineSystemTypes.RoutineExecutionContext;
 		} | null = null;
 		if (!fixtureId && !cableId && !grandmaHovered && hitHouseInteract.length > 0) {
 			const hi = hitHouseInteract[0];
 			const metaObj = findInteractableMetaObject(hi.object);
 			if (metaObj && hi.distance <= nearestSurfaceDist + 0.04 && hi.distance < bestInteractDist) {
+				const context = extractRoutineExecutionContext(hi.object, metaObj);
 				houseInteractTarget = {
 					object: metaObj,
 					label: String(metaObj.userData.interactLabel ?? ""),
 					outlineColor: String(metaObj.userData.outlineColor ?? "#ffffff"),
 					routineId: typeof metaObj.userData.routineId === "string" ? metaObj.userData.routineId : undefined,
-					targetId:
-						typeof metaObj.userData.routineTargetId === "string"
-							? metaObj.userData.routineTargetId
-							: undefined,
+					targetId: context.partInstanceId,
+					context,
 				};
 			}
 		}
@@ -1191,7 +1405,7 @@ export class HouseViewport {
 		if (button === "left" && hit.houseInteractTarget?.routineId) {
 			this.callbacks.onInteractRoutineTarget?.(
 				hit.houseInteractTarget.routineId,
-				hit.houseInteractTarget.targetId,
+				hit.houseInteractTarget.context,
 			);
 			return;
 		}
@@ -1760,7 +1974,7 @@ export class HouseViewport {
 					y: this.playerPos.y,
 					z: this.playerPos.z + moveZ,
 				},
-				false,
+				this.frontDoorOpen,
 				dynColliders,
 			);
 

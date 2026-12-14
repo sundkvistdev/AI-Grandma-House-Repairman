@@ -15,10 +15,18 @@ import { EditorLayerUtils } from "../../editor/EditorLayerUtils";
 import { EditorGridHelper, PART_GRID_PRESETS } from "../../editor/EditorGridHelper";
 import { KeybindManager } from "../../input/KeybindManager";
 import { RotationDegreesUtils } from "../../simulation/RotationDegreesUtils";
+import { MeshModelerTypes } from "../../modeling/MeshModelerTypes";
+import { MeshModelerCore } from "../../modeling/MeshModelerCore";
+import { CsgBooleanEngine } from "../../modeling/CsgBooleanEngine";
+import { ObjCodec } from "../../modeling/ObjCodec";
+import { MeshBakeCache } from "../../modeling/MeshBakeCache";
+import { PartSubpartEngine } from "../../world/PartSubpartEngine";
 import { EditorLayerPanel } from "./EditorLayerPanel";
 import { EditorHierarchyItem, EditorHierarchyPanel } from "./EditorHierarchyPanel";
 import { EditorGridCameraBar } from "./EditorGridCameraBar";
+import { PartModelerPanel } from "./PartModelerPanel";
 import {
+	Box,
 	Copy,
 	Download,
 	Layers,
@@ -38,7 +46,7 @@ export interface PartAssetEditorProps {
 
 interface PartEntryChoice {
 	id: string;
-	kind: "switch" | "lamp_base" | "outlet" | "appliance";
+	kind: "switch" | "lamp_base" | "outlet" | "appliance" | "prop";
 	label: string;
 }
 
@@ -51,6 +59,10 @@ const PART_MATERIALS = [
 	"copperTerminal",
 	"frostedDome",
 	"trimWood",
+	"exteriorSiding",
+	"concreteWall",
+	"concreteBasement",
+	"nightLawn",
 ];
 
 function listEditableParts(): PartEntryChoice[] {
@@ -66,6 +78,9 @@ function listEditableParts(): PartEntryChoice[] {
 	);
 	Object.values(ElectricalCatalog.APPLIANCES).forEach((a) =>
 		out.push({ id: a.id, kind: "appliance", label: `[Appliance] ${a.name}` }),
+	);
+	Object.values(ElectricalCatalog.PROPS).forEach((p) =>
+		out.push({ id: p.id, kind: "prop", label: `[Prop] ${p.name}` }),
 	);
 	return out;
 }
@@ -156,6 +171,33 @@ function loadPartPair(
 				reg.applianceGeometries[id] ?? {
 					hitboxSize: [0.6, 0.6, 0.26],
 					terminalPostMode: "linear",
+					elements: [],
+					subparts: [],
+				},
+			),
+		};
+	}
+
+	if (kind === "prop" && reg.props[id]) {
+		const p = reg.props[id];
+		const fullMeta = reg.partMetas?.[id];
+		return {
+			meta: {
+				id: p.id,
+				kind: "prop",
+				name: p.name,
+				codeName: p.codeName,
+				description: p.description,
+				price: p.price,
+				category: p.category ?? fullMeta?.category ?? "exterior",
+				interactable: p.interactable ? structuredClone(p.interactable) : undefined,
+				geometryFile: `${p.id}_geometry.json`,
+				isCustom: fullMeta?.isCustom,
+			},
+			geo: normalizeGeo(
+				reg.propGeometries[id] ?? {
+					hitboxSize: [0.8, 1.8, 0.8],
+					terminalPostMode: "none",
 					elements: [],
 					subparts: [],
 				},
@@ -476,7 +518,11 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 	} | null>(null);
 
 	// Transform, Grid, Camera & Workbench UI State
-	const [inspectorTab, setInspectorTab] = useState<"hierarchy" | "layers" | "inspector" | "meta">("hierarchy");
+	const [inspectorTab, setInspectorTab] = useState<"hierarchy" | "layers" | "inspector" | "modeler" | "meta">("hierarchy");
+	const [meshEditMode, setMeshEditMode] = useState<MeshModelerTypes.MeshEditSelectionMode>("object");
+	const [selectedVerts, setSelectedVerts] = useState<number[]>([]);
+	const [selectedEdges, setSelectedEdges] = useState<number[]>([]);
+	const [selectedFaces, setSelectedFaces] = useState<number[]>([]);
 	const [gizmoMode, setGizmoMode] = useState<"translate" | "rotate" | "scale">("translate");
 	const [axisConstraint, setAxisConstraint] = useState<EditorCoreTypes.EditorAxisConstraint>("free");
 	const [gridConfig, setGridConfig] = useState<EditorCoreTypes.EditorGridConfig>(() =>
@@ -516,8 +562,10 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 		orbit: OrbitControls;
 		transform: TransformControls;
 		palette: HouseMaterialPalette;
+		wallBack: THREE.Mesh;
 		partRoot: THREE.Group;
 		selectionGroup: THREE.Group;
+		meshSubObjGroup: THREE.Group;
 		gridGroup: THREE.Group;
 		pivotGizmo: THREE.Group;
 		objectMap: Map<string, THREE.Object3D>;
@@ -531,6 +579,8 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 	} | null>(null);
 	const geoRef = useRef(geo);
 	geoRef.current = geo;
+	const metaKindRef = useRef(meta.kind);
+	metaKindRef.current = meta.kind;
 	const layersRef = useRef(layers);
 	layersRef.current = layers;
 	const activeLayerIdRef = useRef(activeLayerId);
@@ -543,6 +593,14 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 	selectedKeysRef.current = selectedKeys;
 	const selectionModeRef = useRef(selectionMode);
 	selectionModeRef.current = selectionMode;
+	const meshEditModeRef = useRef(meshEditMode);
+	meshEditModeRef.current = meshEditMode;
+	const selectedVertsRef = useRef(selectedVerts);
+	selectedVertsRef.current = selectedVerts;
+	const selectedEdgesRef = useRef(selectedEdges);
+	selectedEdgesRef.current = selectedEdges;
+	const selectedFacesRef = useRef(selectedFaces);
+	selectedFacesRef.current = selectedFaces;
 	const cameraStateRef = useRef(cameraState);
 	cameraStateRef.current = cameraState;
 	const flyKeysRef = useRef<Set<string>>(new Set());
@@ -611,6 +669,27 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 		return counts;
 	}, [layers, hierarchyItems]);
 
+	const currentElement = primaryKey?.startsWith("el:") ? geo.elements[Number(primaryKey.slice(3))] ?? null : null;
+	const currentSubpart = primaryKey?.startsWith("sub:")
+		? getSubpartByPath(geo.subparts, primaryKey.slice(4))
+		: null;
+
+	const currentEditableMesh = useMemo(
+		() => (currentElement ? MeshBakeCache.buildEditableFromElement(currentElement, false) : null),
+		[currentElement],
+	);
+
+	const currentEdges = useMemo(
+		() => (currentEditableMesh ? MeshModelerCore.listUniqueEdges(currentEditableMesh) : []),
+		[currentEditableMesh],
+	);
+
+	useEffect(() => {
+		setSelectedVerts([]);
+		setSelectedEdges([]);
+		setSelectedFaces([]);
+	}, [primaryKey]);
+
 	const selectPartFromKey = useCallback((key: string) => {
 		const [kindStr, ...rest] = key.split(":");
 		const kind = kindStr as PartEntryChoice["kind"];
@@ -619,11 +698,30 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 		setSelectedChoiceKey(key);
 		setMeta(pair.meta);
 		setGeo(pair.geo);
-		const firstK = (pair.geo.subparts?.length ?? 0) > 0 ? "sub:0" : pair.geo.elements.length > 0 ? "el:0" : null;
+		setMeshEditMode("object");
+		const firstK =
+			pair.geo.elements.length > 0
+				? "el:0"
+				: (pair.geo.subparts?.length ?? 0) > 0
+					? "sub:0"
+					: null;
 		setPrimaryKey(firstK);
 		setSelectedKeys(firstK ? [firstK] : []);
 		setLastClickedKey(firstK);
-		setStatusMsg(`Loaded part "${pair.meta.name}" (${pair.meta.id}).`);
+		const ctx = threeRef.current;
+		if (ctx) {
+			if (pair.meta.kind === "prop") {
+				const tall = (pair.geo.hitboxSize?.[1] ?? 1.8) > 2.4;
+				const pivotY = tall ? 1.7 : 0.75;
+				ctx.camera.position.set(tall ? 2.6 : 1.6, pivotY + (tall ? 1.2 : 0.7), tall ? 4.2 : 2.5);
+				setCameraState((p) => ({ ...p, fixedOrigin: [0, pivotY, 0] }));
+			} else {
+				ctx.camera.position.set(0.45, 0.35, 0.72);
+				setCameraState((p) => ({ ...p, fixedOrigin: [0, 0, 0.06] }));
+			}
+			ctx.orbit.update();
+		}
+		setStatusMsg(`Loaded ${pair.meta.kind} "${pair.meta.name}" (${pair.meta.id}).`);
 	}, []);
 
 	// Sync gizmo mode, axis lock & grid snapping
@@ -790,7 +888,8 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 		pivotGizmo.position.set(0, 0, 0.06);
 		const partRoot = new THREE.Group();
 		const selectionGroup = new THREE.Group();
-		scene.add(gridGroup, pivotGizmo, partRoot, selectionGroup);
+		const meshSubObjGroup = new THREE.Group();
+		scene.add(gridGroup, pivotGizmo, partRoot, selectionGroup, meshSubObjGroup);
 
 		const state = {
 			renderer,
@@ -799,8 +898,10 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 			orbit,
 			transform,
 			palette: HouseMaterials.create(renderer, false),
+			wallBack,
 			partRoot,
 			selectionGroup,
+			meshSubObjGroup,
 			gridGroup,
 			pivotGizmo,
 			objectMap: new Map<string, THREE.Object3D>(),
@@ -1046,6 +1147,27 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 			pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
 			pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
 			raycaster.setFromCamera(pointer, camera);
+
+			if (meshEditModeRef.current !== "object" && state.meshSubObjGroup.children.length > 0) {
+				const subHits = raycaster.intersectObjects(state.meshSubObjGroup.children, true);
+				const firstSub = subHits.find((h) => h.object.userData.subObjIndex !== undefined);
+				if (firstSub) {
+					const idx = firstSub.object.userData.subObjIndex as number;
+					const sType = firstSub.object.userData.subObjType as string;
+					const toggle = (prev: number[]) =>
+						e.shiftKey || e.ctrlKey || e.metaKey
+							? prev.includes(idx)
+								? prev.filter((x) => x !== idx)
+								: [...prev, idx]
+							: [idx];
+					if (sType === "vertex") setSelectedVerts(toggle);
+					else if (sType === "edge") setSelectedEdges(toggle);
+					else if (sType === "face") setSelectedFaces(toggle);
+					setStatusMsg(`Picked ${sType} #${idx} in 3D viewport.`);
+					return;
+				}
+			}
+
 			const hits = raycaster.intersectObjects(state.partRoot.children, true);
 			const picked = resolvePartPick(hits);
 			if (picked) {
@@ -1148,11 +1270,15 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 
 		ctx.transform.detach();
 		ctx.objectMap.clear();
+		ctx.wallBack.visible = meta.kind !== "prop";
 		while (ctx.partRoot.children.length > 0) {
 			ctx.partRoot.remove(ctx.partRoot.children[0]);
 		}
 		while (ctx.selectionGroup.children.length > 0) {
 			ctx.selectionGroup.remove(ctx.selectionGroup.children[0]);
+		}
+		while (ctx.meshSubObjGroup.children.length > 0) {
+			ctx.meshSubObjGroup.remove(ctx.meshSubObjGroup.children[0]);
 		}
 
 		const mappedKind: ElectricalCatalogTypes.PlacedFixture["kind"] =
@@ -1160,7 +1286,7 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 				? "lamp"
 				: meta.kind === "switch" || meta.kind === "outlet" || meta.kind === "appliance"
 					? meta.kind
-					: "lamp";
+					: "outlet";
 
 		const previewFixture: ElectricalCatalogTypes.PlacedFixture = {
 			id: "preview_fixture",
@@ -1187,20 +1313,51 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 		const dimFactor = PartSubpartUtils.computeSignalDimFactor(testVoltageV, 230, 85);
 		const activeBrightness = testSwitchOn ? dimFactor : 0;
 
-		FixtureMeshes.syncFixtureVisuals(
-			handle,
-			previewFixture,
-			{
-				voltageV: testSwitchOn ? testVoltageV : 0,
-				currentA: testSwitchOn ? (meta.watts ?? 60) / 230 : 0,
-				brightness: activeBrightness,
-				heatingActive: testSwitchOn && testVoltageV >= 150,
-			},
-			false,
-			GraphicsSettings.fromPreset("high"),
-			false,
-			true,
-		);
+		if (meta.kind === "prop") {
+			PartSubpartEngine.syncSubparts(
+				handle.subpartHandles,
+				{
+					voltage: testSwitchOn ? testVoltageV : 0,
+					normalized_voltage: testSwitchOn ? Math.min(1.5, testVoltageV / 230) : 0,
+					current: 0,
+					is_energized: testSwitchOn && testVoltageV >= 100,
+					heating_active: false,
+					left_rocker: testSwitchOn,
+					right_rocker: false,
+					is_on: testSwitchOn,
+					cover_closed: true,
+					bulb_brightness: activeBrightness,
+					bulb_color: "#ffd182",
+					bulb_watts: 120,
+					street_light_on: testSwitchOn,
+					mains_on: testSwitchOn && testVoltageV >= 100,
+					door_open: testSwitchOn,
+				},
+				{
+					allowShadowCast: false,
+					allowLightEmission: true,
+					shadowMapSize: 512,
+					flaresEnabled: true,
+					flareIntensity: 1,
+					exploded: false,
+				},
+			);
+		} else {
+			FixtureMeshes.syncFixtureVisuals(
+				handle,
+				previewFixture,
+				{
+					voltageV: testSwitchOn ? testVoltageV : 0,
+					currentA: testSwitchOn ? (meta.watts ?? 60) / 230 : 0,
+					brightness: activeBrightness,
+					heatingActive: testSwitchOn && testVoltageV >= 150,
+				},
+				false,
+				GraphicsSettings.fromPreset("high"),
+				false,
+				true,
+			);
+		}
 
 		// Index Elements & Subparts, show light proxies, and enforce Layer Visibility
 		handle.group.traverse((obj) => {
@@ -1228,8 +1385,8 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 			}
 		}
 
-		// Attach TransformControls to primary selected element OR subpart nodeGroup!
-		if (primaryKey) {
+		// Attach TransformControls in Object mode
+		if (primaryKey && meshEditMode === "object") {
 			const target = ctx.objectMap.get(primaryKey);
 			if (target && target.visible) {
 				const lId = getItemLayerId(geo, primaryKey, layers);
@@ -1239,17 +1396,114 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 				}
 			}
 		}
-	}, [meta, geo, layers, primaryKey, selectedKeys, testVoltageV, testSwitchOn, testCoverOpen]);
+
+		// Render Vertex / Edge / Face sub-object picking overlay for selected element
+		if (meshEditMode !== "object" && primaryKey?.startsWith("el:") && currentEditableMesh) {
+			const elObj = ctx.objectMap.get(primaryKey);
+			if (elObj) {
+				ctx.partRoot.updateMatrixWorld(true);
+				const subGroup = new THREE.Group();
+				subGroup.matrixAutoUpdate = false;
+				subGroup.matrix.copy(elObj.matrixWorld);
+				subGroup.matrixWorldNeedsUpdate = true;
+
+				const verts = currentEditableMesh.vertices;
+				const scaleHint = meta.kind === "prop" ? 0.032 : 0.014;
+
+				if (meshEditMode === "vertex") {
+					const geoBox = new THREE.BoxGeometry(scaleHint, scaleHint, scaleHint);
+					const matDefault = new THREE.MeshBasicMaterial({ color: 0x38bdf8, depthTest: false });
+					const matSelected = new THREE.MeshBasicMaterial({ color: 0xfbbf24, depthTest: false });
+					const selSet = new Set(selectedVerts);
+					verts.slice(0, 200).forEach((v, vi) => {
+						const dot = new THREE.Mesh(geoBox, selSet.has(vi) ? matSelected : matDefault);
+						dot.position.set(v[0], v[1], v[2]);
+						dot.renderOrder = 10;
+						dot.userData.subObjType = "vertex";
+						dot.userData.subObjIndex = vi;
+						subGroup.add(dot);
+					});
+				} else if (meshEditMode === "edge") {
+					const selSet = new Set(selectedEdges);
+					const matDefault = new THREE.MeshBasicMaterial({ color: 0x38bdf8, depthTest: false });
+					const matSelected = new THREE.MeshBasicMaterial({ color: 0xfbbf24, depthTest: false });
+					const cylGeo = new THREE.CylinderGeometry(scaleHint * 0.25, scaleHint * 0.25, 1, 6);
+					const upVec = new THREE.Vector3(0, 1, 0);
+					currentEdges.slice(0, 240).forEach(([a, b], ei) => {
+						const va = verts[a];
+						const vb = verts[b];
+						if (!va || !vb) return;
+						const pA = new THREE.Vector3(va[0], va[1], va[2]);
+						const pB = new THREE.Vector3(vb[0], vb[1], vb[2]);
+						const dir = pB.clone().sub(pA);
+						const len = dir.length();
+						if (len < 1e-5) return;
+						const edgeMesh = new THREE.Mesh(cylGeo, selSet.has(ei) ? matSelected : matDefault);
+						edgeMesh.position.copy(pA).addScaledVector(dir, 0.5);
+						edgeMesh.scale.set(1, len, 1);
+						edgeMesh.quaternion.setFromUnitVectors(upVec, dir.normalize());
+						edgeMesh.renderOrder = 10;
+						edgeMesh.userData.subObjType = "edge";
+						edgeMesh.userData.subObjIndex = ei;
+						subGroup.add(edgeMesh);
+					});
+				} else if (meshEditMode === "face") {
+					const selSet = new Set(selectedFaces);
+					const matDefault = new THREE.MeshBasicMaterial({ color: 0x34d399, depthTest: false });
+					const matSelected = new THREE.MeshBasicMaterial({ color: 0xfbbf24, depthTest: false });
+					const octGeo = new THREE.OctahedronGeometry(scaleHint * 0.65, 0);
+					currentEditableMesh.faces.slice(0, 200).forEach((f, fi) => {
+						if (f.indices.length < 3) return;
+						let cx = 0;
+						let cy = 0;
+						let cz = 0;
+						for (const vi of f.indices) {
+							const v = verts[vi];
+							if (!v) continue;
+							cx += v[0];
+							cy += v[1];
+							cz += v[2];
+						}
+						const n = f.indices.length;
+						const handleDot = new THREE.Mesh(octGeo, selSet.has(fi) ? matSelected : matDefault);
+						handleDot.position.set(cx / n, cy / n, cz / n);
+						handleDot.renderOrder = 10;
+						handleDot.userData.subObjType = "face";
+						handleDot.userData.subObjIndex = fi;
+						subGroup.add(handleDot);
+					});
+				}
+
+				ctx.meshSubObjGroup.add(subGroup);
+			}
+		}
+	}, [
+		meta,
+		geo,
+		layers,
+		primaryKey,
+		selectedKeys,
+		testVoltageV,
+		testSwitchOn,
+		testCoverOpen,
+		meshEditMode,
+		currentEditableMesh,
+		currentEdges,
+		selectedVerts,
+		selectedEdges,
+		selectedFaces,
+	]);
 
 	const handleSnapCameraView = useCallback((preset: EditorCoreTypes.EditorCameraViewPreset) => {
 		const ctx = threeRef.current;
 		if (!ctx) return;
 		const pivot = cameraStateRef.current.fixedOrigin;
 		const origin = new THREE.Vector3(pivot[0], pivot[1], pivot[2]);
-		if (preset === "top") ctx.camera.position.set(origin.x, origin.y + 0.85, origin.z + 0.005);
-		else if (preset === "front") ctx.camera.position.set(origin.x, origin.y, origin.z + 0.85);
-		else if (preset === "side") ctx.camera.position.set(origin.x + 0.85, origin.y, origin.z);
-		else ctx.camera.position.set(origin.x + 0.45, origin.y + 0.35, origin.z + 0.72);
+		const dist = metaKindRef.current === "prop" ? 3.2 : 0.85;
+		if (preset === "top") ctx.camera.position.set(origin.x, origin.y + dist, origin.z + 0.005);
+		else if (preset === "front") ctx.camera.position.set(origin.x, origin.y, origin.z + dist);
+		else if (preset === "side") ctx.camera.position.set(origin.x + dist, origin.y, origin.z);
+		else ctx.camera.position.set(origin.x + dist * 0.55, origin.y + dist * 0.42, origin.z + dist * 0.85);
 		ctx.orbit.target.copy(origin);
 		ctx.camera.lookAt(origin);
 		ctx.orbit.update();
@@ -1360,7 +1614,15 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 			...geo,
 			layers,
 		};
+		MeshBakeCache.clear();
 		DeveloperContentStore.saveCustomPart(finalMeta, finalGeo);
+		// Persist baked OBJ snapshots for baked/CSG elements
+		finalGeo.elements.forEach((el, idx) => {
+			const baked = MeshBakeCache.bakeElement(cleanId, idx, el);
+			if (baked) {
+				DeveloperContentStore.saveBakedObj(`${cleanId}__el_${idx}.obj`, baked.objData);
+			}
+		});
 		ElectricalCatalog.reloadRegistry();
 		const updatedChoices = listEditableParts();
 		setChoices(updatedChoices);
@@ -1368,7 +1630,7 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 		setMeta(finalMeta);
 		setGeo(finalGeo);
 		onPartSaved(cleanId);
-		setStatusMsg(`Saved part "${finalMeta.name}" (${finalMeta.id}) with layers & subparts!`);
+		setStatusMsg(`Saved part "${finalMeta.name}" (${finalMeta.id}) to IndexedDB & baked OBJ cache!`);
 	}, [meta, geo, layers, onPartSaved]);
 
 	// KeybindManager listener for Part Studio
@@ -1501,6 +1763,230 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 		setStatusMsg(`Cloned as new part ID "${slug}".`);
 	};
 
+	const handleCreateNewPart = () => {
+		const slug = `custom_prop_${Date.now().toString(36).slice(-4)}`;
+		setMeta({
+			id: slug,
+			kind: "prop",
+			name: "Custom Workshop Prop",
+			codeName: "CUSTOM-PROP",
+			description: "Procedural 3D modeled / CSG-carved prop part.",
+			price: 45,
+			category: "exterior",
+			geometryFile: `${slug}_geometry.json`,
+			isCustom: true,
+		});
+		setGeo({
+			layers: EditorLayerUtils.ensurePartLayers(undefined),
+			hitboxSize: [0.8, 1.0, 0.8],
+			terminalPostMode: "none",
+			colliders: [
+				{
+					id: `${slug}_col`,
+					label: "Prop Collider",
+					enabled: true,
+					pos: [0, 0.5, 0],
+					size: [0.6, 1.0, 0.6],
+				},
+			],
+			elements: [
+				{
+					id: "base_block",
+					label: "Starter Block",
+					layerId: "housing",
+					role: "base",
+					shape: "box",
+					material: "steelBrushed",
+					pos: [0, 0.5, 0],
+					size: [0.6, 0.6, 0.6],
+					castShadow: true,
+				},
+			],
+			subparts: [],
+		});
+		setPrimaryKey("el:0");
+		setSelectedKeys(["el:0"]);
+		setMeshEditMode("object");
+		setInspectorTab("modeler");
+		const ctx = threeRef.current;
+		if (ctx) {
+			ctx.camera.position.set(1.6, 1.4, 2.5);
+			setCameraState((p) => ({ ...p, fixedOrigin: [0, 0.5, 0] }));
+		}
+		setStatusMsg(`Created blank prop "${slug}". Sculpt with primitives, CSG & OBJ bake, then Save!`);
+	};
+
+	const handleApplyMeshEdit = (
+		mutator: (mesh: MeshModelerTypes.EditableMeshData) => MeshModelerTypes.EditableMeshData,
+		summary: string,
+	) => {
+		if (!primaryKey?.startsWith("el:")) return;
+		const idx = Number(primaryKey.slice(3));
+		const el = geo.elements[idx];
+		if (!el) return;
+		const baseMesh = MeshBakeCache.buildEditableFromElement(el, false);
+		const edited = mutator(baseMesh);
+		const bakedObj = ObjCodec.serializeToObj(edited, el.label ?? el.id ?? `${meta.id}_el_${idx}`);
+		setGeo((prev) => {
+			const next = structuredClone(prev);
+			const target = next.elements[idx];
+			if (target) {
+				target.shape = "baked_obj";
+				target.objData = bakedObj;
+				delete target.csgRecipe;
+			}
+			return next;
+		});
+		setStatusMsg(`${summary} (${edited.vertices.length} verts, ${edited.faces.length} faces).`);
+	};
+
+	const handleSpawnPrimitiveElement = (
+		params: MeshModelerTypes.PrimitiveBuildParams,
+		material: string,
+		label: string,
+	) => {
+		const uid = Date.now().toString(36).slice(-4);
+		let newEl: PartCatalogLoaderTypes.PartGeometryElement;
+		if (params.kind === "triangle" || (params.scale && params.scale.some((s) => Math.abs(s - 1) > 1e-4))) {
+			const primMesh = MeshModelerCore.createPrimitive({ ...params, pos: [0, 0, 0] });
+			const objData = ObjCodec.serializeToObj(primMesh, `${params.kind}_${uid}`);
+			newEl = {
+				id: `prim_${uid}`,
+				label,
+				layerId: activeLayerId,
+				role: "base",
+				shape: "baked_obj",
+				material,
+				pos: params.pos ?? [0, 0.25, 0],
+				objData,
+				castShadow: true,
+			};
+		} else {
+			newEl = {
+				id: `prim_${uid}`,
+				label,
+				layerId: activeLayerId,
+				role: "base",
+				shape: params.kind === "sphere" ? "dome" : params.kind,
+				material,
+				pos: params.pos ?? [0, 0.25, 0],
+				size: params.size,
+				radiusTop: params.radiusTop,
+				radiusBottom: params.radiusBottom,
+				height: params.height,
+				radius: params.radiusTop,
+				thetaLength: params.kind === "sphere" ? Math.PI : undefined,
+				segments: params.segments ?? 12,
+				castShadow: true,
+			};
+		}
+		const nextIdx = geo.elements.length;
+		setGeo((prev) => ({ ...prev, elements: [...prev.elements, newEl] }));
+		const k = `el:${nextIdx}`;
+		setPrimaryKey(k);
+		setSelectedKeys([k]);
+		setStatusMsg(`Spawned ${label} (${k}).`);
+	};
+
+	const handleRunCsgOperation = (
+		op: MeshModelerTypes.CsgBooleanOp,
+		sourceMode: "primitive" | "element",
+		primParams: MeshModelerTypes.PrimitiveBuildParams,
+		targetElIndex: number,
+		removeTargetElement: boolean,
+	) => {
+		if (!primaryKey?.startsWith("el:")) return;
+		const idxA = Number(primaryKey.slice(3));
+		const elA = geo.elements[idxA];
+		if (!elA) return;
+
+		const meshA = MeshBakeCache.buildEditableFromElement(elA, false);
+		let meshB: MeshModelerTypes.EditableMeshData;
+
+		if (sourceMode === "element") {
+			const elB = geo.elements[targetElIndex];
+			if (!elB || targetElIndex === idxA) {
+				setStatusMsg("Pick a different second element as CSG Operand B.");
+				return;
+			}
+			const rawB = MeshBakeCache.buildEditableFromElement(elB, false);
+			const makeMatrix = (el: PartCatalogLoaderTypes.PartGeometryElement): THREE.Matrix4 => {
+				const p = el.pos ?? [0, 0, 0];
+				const [rx, ry, rz] = RotationDegreesUtils.resolveEulerRadians(el.rotDeg, el.rot);
+				const s = el.scale ?? [1, 1, 1];
+				return new THREE.Matrix4().compose(
+					new THREE.Vector3(p[0], p[1], p[2]),
+					new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)),
+					new THREE.Vector3(s[0], s[1], s[2]),
+				);
+			};
+			const invMatA = makeMatrix(elA).invert();
+			const relMat = invMatA.multiply(makeMatrix(elB));
+			const vTmp = new THREE.Vector3();
+			meshB = {
+				name: rawB.name,
+				vertices: rawB.vertices.map((v) => {
+					vTmp.set(v[0], v[1], v[2]).applyMatrix4(relMat);
+					return [vTmp.x, vTmp.y, vTmp.z];
+				}),
+				faces: rawB.faces.map((f) => ({ indices: [...f.indices] })),
+			};
+		} else {
+			meshB = MeshModelerCore.createPrimitive(primParams);
+		}
+
+		const result = CsgBooleanEngine.performBoolean(meshA, meshB, op, `${elA.id ?? "el"}_${op}`);
+		const objData = ObjCodec.serializeToObj(result, result.name);
+
+		setGeo((prev) => {
+			const next = structuredClone(prev);
+			const tgt = next.elements[idxA];
+			if (tgt) {
+				tgt.shape = "baked_obj";
+				tgt.objData = objData;
+				delete tgt.csgRecipe;
+			}
+			if (sourceMode === "element" && removeTargetElement && next.elements[targetElIndex]) {
+				next.elements.splice(targetElIndex, 1);
+				const newIdxA = targetElIndex < idxA ? idxA - 1 : idxA;
+				setPrimaryKey(`el:${newIdxA}`);
+				setSelectedKeys([`el:${newIdxA}`]);
+			}
+			return next;
+		});
+		setStatusMsg(`CSG ${op.toUpperCase()} baked (${result.vertices.length} verts, ${result.faces.length} faces).`);
+	};
+
+	const handleBakeElementObj = () => {
+		if (!primaryKey?.startsWith("el:")) return;
+		const idx = Number(primaryKey.slice(3));
+		const el = geo.elements[idx];
+		if (!el) return;
+		const mesh = MeshBakeCache.buildEditableFromElement(el, false);
+		const objData = ObjCodec.serializeToObj(mesh, el.label ?? el.id ?? `${meta.id}_el_${idx}`);
+		DeveloperContentStore.saveBakedObj(`${meta.id}__el_${idx}.obj`, objData);
+		setGeo((prev) => {
+			const next = structuredClone(prev);
+			const tgt = next.elements[idx];
+			if (tgt) {
+				tgt.shape = "baked_obj";
+				tgt.objData = objData;
+				delete tgt.csgRecipe;
+			}
+			return next;
+		});
+		setStatusMsg(`Baked element el:${idx} to Wavefront .OBJ and saved to IndexedDB cache!`);
+	};
+
+	const handleBakeWholePartObj = () => {
+		const meshes = geo.elements.map((el) => MeshBakeCache.buildEditableFromElement(el, true));
+		const merged = MeshModelerCore.mergeMeshes(meshes, meta.id);
+		const objData = ObjCodec.serializeToObj(merged, meta.id);
+		DeveloperContentStore.saveBakedObj(`${meta.id}__merged.obj`, objData);
+		setExportJson(objData);
+		setStatusMsg(`Baked whole part "${meta.id}" (${merged.vertices.length} verts, ${merged.faces.length} tris) to .OBJ!`);
+	};
+
 	const handleAddElement = (shape: PartCatalogLoaderTypes.GeometryShapeKind) => {
 		const newEl: PartCatalogLoaderTypes.PartGeometryElement = {
 			id: `el_${Date.now().toString(36).slice(-4)}`,
@@ -1567,21 +2053,16 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 		});
 	};
 
-	const currentElement = primaryKey?.startsWith("el:") ? geo.elements[Number(primaryKey.slice(3))] ?? null : null;
-	const currentSubpart = primaryKey?.startsWith("sub:")
-		? getSubpartByPath(geo.subparts, primaryKey.slice(4))
-		: null;
-
 	return (
-		<div className="flex h-full min-h-0 flex-col gap-2">
+		<div className="flex h-full min-h-0 flex-col gap-1">
 			{/* Top Toolbar */}
-			<div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-700 bg-[#10141b] px-3 py-2">
-				<div className="flex flex-wrap items-center gap-2">
+			<div className="flex flex-wrap items-center justify-between gap-1 rounded border border-stone-700 bg-[#10141b] px-1.5 py-1">
+				<div className="flex flex-wrap items-center gap-1">
 					<select
 						data-testid="part-editor-select"
 						value={selectedChoiceKey}
 						onChange={(e) => selectPartFromKey(e.target.value)}
-						className="rounded border border-stone-600 bg-stone-900 px-2.5 py-1 text-xs font-semibold text-stone-100"
+						className="rounded border border-stone-600 bg-stone-900 px-1.5 py-0.5 text-[11px] font-semibold text-stone-100"
 					>
 						{choices.map((c) => (
 							<option key={`${c.kind}:${c.id}`} value={`${c.kind}:${c.id}`}>
@@ -1592,15 +2073,25 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 
 					<button
 						type="button"
-						data-testid="btn-clone-part"
-						onClick={handleCloneAsNew}
-						className="inline-flex items-center gap-1 rounded border border-sky-500/50 bg-sky-950/70 px-2.5 py-1 text-xs font-semibold text-sky-200 hover:bg-sky-900"
+						data-testid="btn-new-part"
+						onClick={handleCreateNewPart}
+						className="inline-flex items-center gap-1 rounded border border-emerald-500/50 bg-emerald-950/70 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-900"
 					>
-						<Copy className="h-3.5 w-3.5" />
-						<span>Clone as New</span>
+						<Plus className="h-3 w-3" />
+						<span>New Part</span>
 					</button>
 
-					<div className="flex items-center gap-1 border-l border-stone-700 pl-2">
+					<button
+						type="button"
+						data-testid="btn-clone-part"
+						onClick={handleCloneAsNew}
+						className="inline-flex items-center gap-1 rounded border border-sky-500/50 bg-sky-950/70 px-1.5 py-0.5 text-[11px] font-semibold text-sky-200 hover:bg-sky-900"
+					>
+						<Copy className="h-3 w-3" />
+						<span>Clone</span>
+					</button>
+
+					<div className="flex items-center gap-1 border-l border-stone-700 pl-1.5">
 						{(
 							[
 								["translate", Move, "Move [G]"],
@@ -1613,35 +2104,35 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 								type="button"
 								data-testid={`part-btn-gizmo-${gm}`}
 								onClick={() => setGizmoMode(gm)}
-								className={`inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-semibold ${
+								className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-semibold ${
 									gizmoMode === gm
 										? "bg-amber-500 text-stone-950"
 										: "bg-stone-800 text-stone-300 hover:bg-stone-700"
 								}`}
 							>
-								<Icon className="h-3.5 w-3.5" />
+								<Icon className="h-3 w-3" />
 								<span>{label}</span>
 							</button>
 						))}
 					</div>
 				</div>
 
-				<div className="flex flex-wrap items-center gap-2">
+				<div className="flex flex-wrap items-center gap-1">
 					<button
 						type="button"
 						data-testid="btn-save-part"
 						onClick={handleSavePart}
-						className="inline-flex items-center gap-1 rounded bg-amber-500 px-3 py-1 text-xs font-bold text-stone-950 hover:bg-amber-400"
+						className="inline-flex items-center gap-1 rounded bg-amber-500 px-2 py-0.5 text-[11px] font-bold text-stone-950 hover:bg-amber-400"
 					>
-						<Save className="h-3.5 w-3.5" />
-						<span>Save Custom Part</span>
+						<Save className="h-3 w-3" />
+						<span>Save Part</span>
 					</button>
 					<button
 						type="button"
 						onClick={() => setExportJson(JSON.stringify({ meta, geometry: geo }, null, "\t"))}
-						className="inline-flex items-center gap-1 rounded border border-stone-600 bg-stone-800 px-2 py-1 text-xs font-semibold text-stone-200 hover:bg-stone-700"
+						className="inline-flex items-center gap-1 rounded border border-stone-600 bg-stone-800 px-1.5 py-0.5 text-[11px] font-semibold text-stone-200 hover:bg-stone-700"
 					>
-						<Download className="h-3.5 w-3.5" />
+						<Download className="h-3 w-3" />
 						<span>JSON</span>
 					</button>
 				</div>
@@ -1672,9 +2163,9 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 			/>
 
 			{/* Main Workbench Grid */}
-			<div className="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-12">
-				<div className="flex min-h-[340px] flex-col gap-2 lg:col-span-7">
-					<div className="relative flex-1 overflow-hidden rounded-lg border border-stone-700 bg-[#0c1118]">
+			<div className="flex min-h-0 flex-1 flex-col gap-1.5 lg:flex-row">
+				<div className="flex min-h-[360px] min-w-0 flex-1 flex-col gap-1">
+					<div className="relative flex-1 overflow-hidden rounded border border-stone-700 bg-[#0c1118]">
 						<div ref={hostRef} data-testid="part-editor-canvas-host" className="h-full w-full" />
 
 						{marqueeRect && (
@@ -1689,38 +2180,38 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 							/>
 						)}
 
-						<div className="pointer-events-none absolute left-2 top-2 rounded border border-stone-700/90 bg-black/80 px-2.5 py-1.5 font-mono text-[11px] text-stone-200">
-							<div className="flex items-center gap-2">
+						<div className="pointer-events-none absolute left-1.5 top-1.5 rounded border border-stone-700/90 bg-black/80 px-2 py-0.5 font-mono text-[10px] text-stone-200">
+							<div className="flex items-center gap-1.5">
 								<span className="font-bold text-amber-300">
 									Sel ({selectedKeys.length}): {primaryKey ?? "none"}
 								</span>
 								<span>·</span>
 								<span className="text-sky-300">
-									Active Layer: {activeLayerId}
-									{limitSelectionToActiveLayer ? " [LOCKED TO LAYER]" : ""}
+									Layer: {activeLayerId}
+									{limitSelectionToActiveLayer ? " [LOCKED]" : ""}
 								</span>
 							</div>
 							{liveTransformReadout && (
-								<div className="mt-0.5 text-[10px] text-emerald-300">
+								<div className="text-[10px] text-emerald-300">
 									Pos: [{liveTransformReadout.pos.join(", ")}] · RotDeg: [
 									{liveTransformReadout.rotDeg.join(", ")}] · Axis:{" "}
 									{liveTransformReadout.activeAxis ?? axisConstraint}
 									{liveTransformReadout.dragging ? " (DRAGGING)" : ""}
 								</div>
 							)}
-							<div className="mt-0.5 text-[10px] text-stone-400">{hoveredHudInfo}</div>
+							<div className="text-[10px] text-stone-400">{hoveredHudInfo}</div>
 						</div>
 
-						<div className="pointer-events-none absolute bottom-2 left-2 rounded border border-stone-700 bg-black/80 px-2.5 py-1 text-[11px] text-stone-300">
+						<div className="pointer-events-none absolute bottom-1.5 left-1.5 rounded border border-stone-700 bg-black/80 px-2 py-0.5 text-[10px] text-stone-300">
 							{statusMsg}
 						</div>
 					</div>
 
 					{/* Signal Test Bench */}
-					<div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-stone-700 bg-[#10141b] px-3 py-2 text-xs">
-						<label className="flex min-w-[180px] flex-1 items-center gap-2 text-stone-300">
-							<Lightbulb className="h-4 w-4 shrink-0 text-amber-400" />
-							<span className="whitespace-nowrap">Signal Voltage:</span>
+					<div className="flex flex-wrap items-center justify-between gap-2 rounded border border-stone-700 bg-[#10141b] px-2 py-1 text-[11px]">
+						<label className="flex min-w-[160px] flex-1 items-center gap-1.5 text-stone-300">
+							<Lightbulb className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+							<span className="whitespace-nowrap">Voltage:</span>
 							<input
 								type="range"
 								data-testid="part-voltage-slider"
@@ -1731,25 +2222,25 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 								onChange={(e) => setTestVoltageV(Number(e.target.value))}
 								className="flex-1 accent-amber-500"
 							/>
-							<span className="w-12 text-right font-mono text-amber-300">{testVoltageV}V</span>
+							<span className="w-10 text-right font-mono text-amber-300">{testVoltageV}V</span>
 						</label>
 
-						<label className="flex items-center gap-1.5 text-stone-200">
+						<label className="flex items-center gap-1 text-stone-200">
 							<input
 								type="checkbox"
 								checked={testSwitchOn}
 								onChange={(e) => setTestSwitchOn(e.target.checked)}
-								className="h-3.5 w-3.5 accent-amber-500"
+								className="h-3 w-3 accent-amber-500"
 							/>
 							<span>is_on [Space]</span>
 						</label>
 
-						<label className="flex items-center gap-1.5 text-stone-200">
+						<label className="flex items-center gap-1 text-stone-200">
 							<input
 								type="checkbox"
 								checked={testCoverOpen}
 								onChange={(e) => setTestCoverOpen(e.target.checked)}
-								className="h-3.5 w-3.5 accent-amber-500"
+								className="h-3 w-3 accent-amber-500"
 							/>
 							<span>Cover Removed [C]</span>
 						</label>
@@ -1757,14 +2248,15 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 				</div>
 
 				{/* Right Panel: Hierarchy / Layers / Inspector / Metadata */}
-				<div className="flex min-h-0 flex-col gap-2.5 overflow-y-auto rounded-lg border border-stone-700 bg-[#10141b] p-3 lg:col-span-5">
+				<div className="flex min-h-0 w-full shrink-0 flex-col gap-1.5 overflow-y-auto rounded border border-stone-700 bg-[#10141b] p-1.5 lg:w-[355px] xl:w-[390px]">
 					<div className="flex flex-wrap items-center gap-1">
 						{(
 							[
 								["hierarchy", ListTree, "Hierarchy"],
 								["layers", Layers, `Layers (${layers.length})`],
 								["inspector", Sliders, "Inspector"],
-								["meta", Copy, "Part Meta"],
+								["modeler", Box, "Modeler"],
+								["meta", Copy, "Meta"],
 							] as const
 						).map(([tKey, Icon, tLabel]) => (
 							<button
@@ -1772,21 +2264,21 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 								type="button"
 								data-testid={`part-side-tab-${tKey}`}
 								onClick={() => setInspectorTab(tKey)}
-								className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold ${
+								className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
 									inspectorTab === tKey
 										? "bg-amber-500 text-stone-950"
 										: "bg-stone-800 text-stone-300 hover:bg-stone-700"
 								}`}
 							>
-								<Icon className="h-3.5 w-3.5" />
+								<Icon className="h-3 w-3" />
 								<span>{tLabel}</span>
 							</button>
 						))}
 					</div>
 
 					{/* Quick Add Row */}
-					<div className="flex flex-wrap items-center gap-1 rounded border border-stone-800 bg-[#0b0e14] p-1.5 text-[11px]">
-						<span className="px-1 font-bold text-stone-400">+Subpart:</span>
+					<div className="flex flex-wrap items-center gap-1 rounded border border-stone-800 bg-[#0b0e14] p-1 text-[10px]">
+						<span className="px-0.5 font-bold text-stone-400">+Sub:</span>
 						{(
 							[
 								"empty",
@@ -1803,7 +2295,7 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 								type="button"
 								data-testid={`btn-add-subpart-${tpl}`}
 								onClick={() => handleAddSubpart(tpl)}
-								className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+								className={`inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] font-semibold ${
 									tpl === "empty"
 										? "bg-cyan-700 text-white hover:bg-cyan-600"
 										: tpl === "collider"
@@ -1813,19 +2305,19 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 												: "bg-sky-700 text-white hover:bg-sky-600"
 								}`}
 							>
-								<Plus className="h-3 w-3" />
+								<Plus className="h-2.5 w-2.5" />
 								<span>{tpl}</span>
 							</button>
 						))}
-						<span className="ml-1 px-1 font-bold text-stone-400">+Mesh:</span>
+						<span className="ml-0.5 px-0.5 font-bold text-stone-400">+Mesh:</span>
 						{(["box", "cylinder", "dome"] as const).map((sh) => (
 							<button
 								key={sh}
 								type="button"
 								onClick={() => handleAddElement(sh)}
-								className="inline-flex items-center gap-0.5 rounded bg-stone-700 px-1.5 py-0.5 text-[10px] font-semibold text-stone-100 hover:bg-stone-600"
+								className="inline-flex items-center gap-0.5 rounded bg-stone-700 px-1 py-0.5 text-[10px] font-semibold text-stone-100 hover:bg-stone-600"
 							>
-								<Plus className="h-3 w-3" />
+								<Plus className="h-2.5 w-2.5" />
 								<span>{sh}</span>
 							</button>
 						))}
@@ -2012,9 +2504,34 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 						/>
 					)}
 
+					{inspectorTab === "modeler" && (
+						<PartModelerPanel
+							meta={meta}
+							geo={geo}
+							primaryKey={primaryKey}
+							currentElement={currentElement}
+							currentEditableMesh={currentEditableMesh}
+							currentEdges={currentEdges}
+							meshEditMode={meshEditMode}
+							selectedVerts={selectedVerts}
+							selectedEdges={selectedEdges}
+							selectedFaces={selectedFaces}
+							materialsList={PART_MATERIALS}
+							onChangeMeshEditMode={setMeshEditMode}
+							onChangeSelectedVerts={setSelectedVerts}
+							onChangeSelectedEdges={setSelectedEdges}
+							onChangeSelectedFaces={setSelectedFaces}
+							onApplyMeshEdit={handleApplyMeshEdit}
+							onSpawnPrimitiveElement={handleSpawnPrimitiveElement}
+							onRunCsgOperation={handleRunCsgOperation}
+							onBakeElementObj={handleBakeElementObj}
+							onBakeWholePartObj={handleBakeWholePartObj}
+						/>
+					)}
+
 					{inspectorTab === "meta" && (
-						<div className="space-y-2.5 text-xs">
-							<div className="grid grid-cols-2 gap-2">
+						<div className="space-y-1.5 text-xs">
+							<div className="grid grid-cols-2 gap-1.5">
 								<label className="text-[11px] text-stone-400">
 									Part ID
 									<input
@@ -2041,6 +2558,7 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 										<option value="lamp_base">lamp_base</option>
 										<option value="outlet">outlet</option>
 										<option value="appliance">appliance</option>
+										<option value="prop">prop</option>
 									</select>
 								</label>
 							</div>
@@ -2160,7 +2678,7 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 							</div>
 
 							{/* Part Colliders Array */}
-							<div className="space-y-1.5 rounded border border-emerald-500/30 bg-emerald-950/20 p-2">
+							<div className="space-y-1 rounded border border-emerald-500/30 bg-emerald-950/20 p-1.5">
 								<div className="flex items-center justify-between">
 									<span className="text-[11px] font-semibold text-emerald-300">
 										Part Colliders ({(geo.colliders ?? []).length})
@@ -2235,8 +2753,8 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 					)}
 
 					{/* Selected Element or Subpart Property Inspector */}
-					{inspectorTab !== "meta" && currentElement && primaryKey && (
-						<div className="space-y-2 rounded border border-stone-800 bg-[#0b0e14] p-2.5 text-xs">
+					{inspectorTab !== "meta" && inspectorTab !== "modeler" && currentElement && primaryKey && (
+						<div className="space-y-1.5 rounded border border-stone-800 bg-[#0b0e14] p-1.5 text-xs">
 							<div className="font-bold text-amber-200">
 								Mesh Element: {currentElement.label ?? currentElement.id ?? primaryKey}
 							</div>
@@ -2328,7 +2846,10 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 										}}
 										className="mt-0.5 w-full rounded border border-stone-600 bg-stone-900 px-1 py-1 text-stone-100"
 									>
-										{PART_MATERIALS.map((m) => (
+										{(PART_MATERIALS.includes(currentElement.material)
+											? PART_MATERIALS
+											: [...PART_MATERIALS, currentElement.material]
+										).map((m) => (
 											<option key={m} value={m}>
 												{m}
 											</option>
@@ -2402,9 +2923,9 @@ export const PartAssetEditor: React.FC<PartAssetEditorProps> = ({ onPartSaved })
 						</div>
 					)}
 
-					{inspectorTab !== "meta" && currentSubpart && primaryKey && (
-						<div className="space-y-2 rounded border border-stone-800 bg-[#0b0e14] p-2.5 text-xs">
-							<div className="flex flex-wrap items-center justify-between gap-1.5">
+					{inspectorTab !== "meta" && inspectorTab !== "modeler" && currentSubpart && primaryKey && (
+						<div className="space-y-1.5 rounded border border-stone-800 bg-[#0b0e14] p-1.5 text-xs">
+							<div className="flex flex-wrap items-center justify-between gap-1">
 								<span className="font-bold text-lime-200">
 									Subpart ({currentSubpart.template}): {primaryKey}
 								</span>

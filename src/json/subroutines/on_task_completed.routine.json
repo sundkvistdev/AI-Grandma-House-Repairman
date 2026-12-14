@@ -1,0 +1,21 @@
+{
+	"id": "on_task_completed",
+	"name": "Mission Task Verified Cue",
+	"description": "Celebrates a completed electrical circuit check with count telemetry.",
+	"steps": [
+		{
+			"type": "read_solver",
+			"query": "tasks_completed",
+			"storeSignal": "tasks_completed"
+		},
+		{
+			"type": "play_sound",
+			"soundId": "cash"
+		},
+		{
+			"type": "hint",
+			"message": "Circuit Verified! ({{tasks_completed}} task milestone(s) complete)",
+			"timeoutSec": 3.4
+		}
+	]
+}

@@ -1,0 +1,16 @@
+{
+	"id": "garden_bench",
+	"kind": "prop",
+	"name": "Porch Garden Bench",
+	"codeName": "PROP-BENCH-WOOD",
+	"description": "Cast-iron and oak porch bench with full walkable obstacle collider and rest hint routine.",
+	"price": 160,
+	"category": "exterior",
+	"interactable": {
+		"enabled": true,
+		"label": "Garden Bench (Check Notes)",
+		"outlineColor": "#fcd34d",
+		"routineId": "interact_garden_bench"
+	},
+	"geometryFile": "garden_bench_geometry.json"
+}

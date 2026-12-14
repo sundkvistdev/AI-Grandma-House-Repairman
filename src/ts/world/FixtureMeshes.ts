@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { ElectricalCatalog } from "../simulation/ElectricalCatalog";
 import { ElectricalCatalogTypes } from "../simulation/ElectricalCatalogTypes";
+import { HouseLoaderTypes } from "../simulation/HouseLoaderTypes";
 import { PartCatalogLoaderTypes } from "../simulation/PartCatalogLoaderTypes";
 import { HouseMaterialPalette } from "./HouseMaterials";
 
@@ -9,6 +10,7 @@ import { PartSubpartEngineTypes } from "./PartSubpartEngineTypes";
 import { GraphicsSettingsTypes } from "../simulation/GraphicsSettingsTypes";
 import { PartSubpartUtils } from "../simulation/PartSubpartUtils";
 import { RotationDegreesUtils } from "../simulation/RotationDegreesUtils";
+import { MeshBakeCache } from "../modeling/MeshBakeCache";
 
 export interface FixtureVisualHandle {
 	fixtureId: string;
@@ -23,6 +25,16 @@ export interface FixtureVisualHandle {
 	hitboxMesh: THREE.Mesh;
 	highlightBox: THREE.LineSegments;
 	partMeshes: THREE.Mesh[];
+	signalOverrides?: Record<string, number | boolean | string>;
+}
+
+export interface PropVisualHandle {
+	propId: string;
+	partId: string;
+	group: THREE.Group;
+	subpartHandles: PartSubpartEngineTypes.SubpartRuntimeHandle[];
+	signalOverrides?: Record<string, number | boolean | string>;
+	partMeshes: THREE.Mesh[];
 }
 
 function orientGroupToNormal(group: THREE.Object3D, normal: ElectricalCatalogTypes.Vec3): void {
@@ -36,25 +48,45 @@ function resolveMaterial(
 	matKey: string,
 	palette: HouseMaterialPalette,
 	roughnessOverride?: number,
+	metalnessOverride?: number,
 ): THREE.Material {
 	if (matKey.startsWith("#")) {
 		return new THREE.MeshStandardMaterial({
 			color: matKey,
 			roughness: roughnessOverride ?? 0.55,
-			metalness: 0.08,
+			metalness: metalnessOverride ?? 0.08,
 		});
 	}
 	const base = (palette as unknown as Record<string, THREE.Material | undefined>)[matKey];
 	return base ?? palette.plasticCheap;
 }
 
+function buildBufferGeometryFromBakedArrays(
+	positions: Float32Array,
+	normals: Float32Array,
+	uvs: Float32Array,
+): THREE.BufferGeometry {
+	const geo = new THREE.BufferGeometry();
+	geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+	geo.setAttribute("normal", new THREE.BufferAttribute(normals, 3));
+	geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+	geo.computeBoundingBox();
+	geo.computeBoundingSphere();
+	return geo;
+}
+
 function buildElementMesh(
 	el: PartCatalogLoaderTypes.PartGeometryElement,
 	palette: HouseMaterialPalette,
+	partId = "preview",
+	elIndex = 0,
 ): THREE.Mesh | null {
 	let geo: THREE.BufferGeometry | null = null;
 
-	if (el.shape === "box") {
+	const baked = MeshBakeCache.bakeElement(partId, elIndex, el);
+	if (baked && baked.triangleCount > 0) {
+		geo = buildBufferGeometryFromBakedArrays(baked.positions, baked.normals, baked.uvs);
+	} else if (el.shape === "box") {
 		const [w, h, d] = el.size ?? [0.1, 0.1, 0.02];
 		geo = new THREE.BoxGeometry(w, h, d);
 	} else if (el.shape === "cylinder") {
@@ -63,6 +95,12 @@ function buildElementMesh(
 			el.radiusBottom ?? 0.04,
 			el.height ?? 0.04,
 			el.segments ?? 16,
+		);
+	} else if (el.shape === "cone") {
+		geo = new THREE.ConeGeometry(
+			el.radiusBottom ?? el.radius ?? 0.3,
+			el.height ?? 0.6,
+			el.segments ?? 12,
 		);
 	} else if (el.shape === "lathe") {
 		const pts = (el.points ?? []).map(([x, y]) => new THREE.Vector2(x, y));
@@ -104,7 +142,7 @@ function buildElementMesh(
 	}
 
 	if (!geo) return null;
-	const mat = resolveMaterial(el.material, palette, el.roughness);
+	const mat = resolveMaterial(el.material, palette, el.roughness, el.metalness);
 	const mesh = new THREE.Mesh(geo, mat);
 	if (el.pos) {
 		mesh.position.set(el.pos[0], el.pos[1], el.pos[2]);
@@ -112,6 +150,15 @@ function buildElementMesh(
 	const [rx, ry, rz] = RotationDegreesUtils.resolveEulerRadians(el.rotDeg, el.rot);
 	if (rx !== 0 || ry !== 0 || rz !== 0) {
 		mesh.rotation.set(rx, ry, rz);
+	}
+	if (el.scale) {
+		mesh.scale.set(el.scale[0], el.scale[1], el.scale[2]);
+	}
+	if (el.castShadow) {
+		mesh.castShadow = true;
+	}
+	if (el.receiveShadow !== false) {
+		mesh.receiveShadow = true;
 	}
 	if (el.renderOrder !== undefined) {
 		mesh.renderOrder = el.renderOrder;
@@ -183,6 +230,9 @@ export const FixtureMeshes = {
 		const group = new THREE.Group();
 		group.position.set(fixture.position.x, fixture.position.y, fixture.position.z);
 		group.userData.routineTargetId = fixture.id;
+		group.userData.fixtureId = fixture.id;
+		group.userData.partAssetId = fixture.subType;
+		group.userData.room = fixture.room;
 		orientGroupToNormal(group, fixture.normal);
 
 		const coverGroup = new THREE.Group();
@@ -218,7 +268,7 @@ export const FixtureMeshes = {
 					return;
 				}
 
-				const mesh = buildElementMesh(el, palette);
+				const mesh = buildElementMesh(el, palette, fixture.subType, elIdx);
 				if (!mesh) return;
 				mesh.userData.partElIndex = elIdx;
 				partMeshes.push(mesh);
@@ -403,6 +453,7 @@ export const FixtureMeshes = {
 		graphics: GraphicsSettingsTypes.GraphicsSettings,
 		allowShadowCast = false,
 		allowLightEmission = true,
+		localSignals?: Record<string, number | boolean | string>,
 	): void {
 		handle.coverGroup.visible = !fixture.coverRemoved && !exploded;
 
@@ -472,6 +523,8 @@ export const FixtureMeshes = {
 			bulb_brightness: effectiveBulbBrightness,
 			bulb_color: bulbColorHex,
 			bulb_watts: bulbWatts,
+			...(localSignals ?? {}),
+			...(handle.signalOverrides ?? {}),
 		};
 
 		PartSubpartEngine.syncSubparts(handle.subpartHandles, bus, {
@@ -481,6 +534,116 @@ export const FixtureMeshes = {
 			flaresEnabled: graphics.flaresEnabled,
 			flareIntensity: graphics.flareIntensity,
 			exploded,
+		});
+	},
+
+	buildPropVisual(
+		prop: HouseLoaderTypes.HousePropPlacementDef,
+		palette: HouseMaterialPalette,
+		allowLights: boolean,
+		editorIndex?: number,
+	): PropVisualHandle {
+		const group = new THREE.Group();
+		group.position.set(prop.pos[0], prop.pos[1], prop.pos[2]);
+		const [rx, ry, rz] = RotationDegreesUtils.resolveEulerRadians(prop.rotDeg);
+		group.rotation.set(rx, ry, rz);
+		if (prop.scale) {
+			group.scale.set(prop.scale[0], prop.scale[1], prop.scale[2]);
+		}
+		group.userData.routineTargetId = prop.id;
+		group.userData.propId = prop.id;
+		group.userData.partAssetId = prop.partId;
+		if (editorIndex !== undefined) {
+			group.userData.editorElementType = "prop";
+			group.userData.editorIndex = editorIndex;
+		}
+
+		const coverGroup = new THREE.Group();
+		group.add(coverGroup);
+		const partMeshes: THREE.Mesh[] = [];
+		const geoDef = ElectricalCatalog.getGeometryForProp(prop.partId);
+		const meta = ElectricalCatalog.getMetaForProp(prop.partId);
+
+		let subpartHandles: PartSubpartEngineTypes.SubpartRuntimeHandle[] = [];
+		if (geoDef) {
+			geoDef.elements.forEach((el, elIdx) => {
+				const mesh = buildElementMesh(el, palette, prop.partId, elIdx);
+				if (!mesh) return;
+				if (prop.castShadow !== undefined) {
+					mesh.castShadow = prop.castShadow;
+				}
+				mesh.userData.partElIndex = elIdx;
+				partMeshes.push(mesh);
+				group.add(mesh);
+			});
+
+			subpartHandles = PartSubpartEngine.buildSubpartTree(
+				geoDef.subparts,
+				group,
+				coverGroup,
+				palette,
+				allowLights,
+				partMeshes,
+			);
+		}
+
+		const partInteract = PartSubpartUtils.extractPartInteractableInfo(meta, geoDef);
+		const finalInteract = prop.interactable?.enabled !== undefined ? prop.interactable : partInteract;
+		if (finalInteract?.enabled) {
+			group.userData.interactable = true;
+			group.userData.interactLabel = finalInteract.label ?? prop.label ?? meta?.name ?? prop.partId;
+			group.userData.outlineColor = finalInteract.outlineColor ?? "#ffffff";
+			group.userData.routineId = finalInteract.routineId ?? prop.routineId;
+			for (const m of partMeshes) {
+				m.userData.interactable = true;
+				m.userData.interactLabel = group.userData.interactLabel;
+				m.userData.outlineColor = group.userData.outlineColor;
+				m.userData.routineId = group.userData.routineId;
+			}
+		}
+
+		return {
+			propId: prop.id,
+			partId: prop.partId,
+			group,
+			subpartHandles,
+			signalOverrides: prop.signalOverrides,
+			partMeshes,
+		};
+	},
+
+	syncPropVisuals(
+		handle: PropVisualHandle,
+		routineSignals: Record<string, number | boolean | string>,
+		allowLightEmission: boolean,
+		graphics: GraphicsSettingsTypes.GraphicsSettings,
+		localScopedSignals?: Record<string, number | boolean | string>,
+	): void {
+		if (handle.subpartHandles.length === 0) return;
+		const bus: PartSubpartEngineTypes.FixtureSignalBus = {
+			voltage: 230,
+			normalized_voltage: 1,
+			current: 0,
+			is_energized: Boolean(routineSignals.mains_on ?? true),
+			heating_active: false,
+			left_rocker: false,
+			right_rocker: false,
+			is_on: true,
+			cover_closed: true,
+			bulb_brightness: 0,
+			bulb_color: "#ffcb80",
+			bulb_watts: 60,
+			...routineSignals,
+			...(handle.signalOverrides ?? {}),
+			...(localScopedSignals ?? {}),
+		};
+		PartSubpartEngine.syncSubparts(handle.subpartHandles, bus, {
+			allowShadowCast: false,
+			allowLightEmission,
+			shadowMapSize: graphics.shadowMapSize,
+			flaresEnabled: graphics.flaresEnabled,
+			flareIntensity: graphics.flareIntensity,
+			exploded: false,
 		});
 	},
 };

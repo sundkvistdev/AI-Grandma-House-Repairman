@@ -1,0 +1,23 @@
+{
+	"id": "interact_mailbox",
+	"name": "Check Grandma's Mailbox",
+	"description": "Reads notices left in the front mailbox and tracks check count.",
+	"steps": [
+		{
+			"type": "math_op",
+			"signal": "mailbox_checks",
+			"op": "add",
+			"value": 1
+		},
+		{
+			"type": "play_sound",
+			"soundId": "door"
+		},
+		{
+			"type": "context_message",
+			"title": "Grandma's Post Box (Check #{{mailbox_checks}})",
+			"message": "Power Utility Notice: 230V service drop verified on east wall cabinet. Remember to test all switches, earth grounded outlets, and close every fixture cover before Grandma's 3 AM inspection.",
+			"buttonLabel": "Pocket Letter"
+		}
+	]
+}

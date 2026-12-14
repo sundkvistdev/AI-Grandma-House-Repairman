@@ -1,0 +1,84 @@
+{
+	"hitboxSize": [1.8, 5.2, 1.8],
+	"terminalPostMode": "none",
+	"colliders": [
+		{
+			"id": "trunk_col",
+			"label": "Pine Trunk Collider",
+			"enabled": true,
+			"pos": [0, 1.2, 0],
+			"size": [0.54, 2.4, 0.54]
+		}
+	],
+	"elements": [
+		{
+			"id": "root_flare",
+			"label": "Root Collar",
+			"role": "base",
+			"shape": "cylinder",
+			"material": "#36251a",
+			"roughness": 0.94,
+			"pos": [0, 0.28, 0],
+			"radiusTop": 0.24,
+			"radiusBottom": 0.34,
+			"height": 0.56,
+			"segments": 10,
+			"castShadow": true
+		},
+		{
+			"id": "trunk",
+			"label": "Pine Trunk",
+			"role": "base",
+			"shape": "cylinder",
+			"material": "#2d2118",
+			"roughness": 0.92,
+			"pos": [0, 1.45, 0],
+			"radiusTop": 0.14,
+			"radiusBottom": 0.23,
+			"height": 2.4,
+			"segments": 10,
+			"castShadow": true
+		},
+		{
+			"id": "canopy_lower",
+			"label": "Lower Foliage Skirt",
+			"role": "base",
+			"shape": "cone",
+			"material": "#152a1e",
+			"roughness": 0.88,
+			"pos": [0, 2.75, 0],
+			"radiusBottom": 1.38,
+			"height": 2.1,
+			"segments": 10,
+			"castShadow": true
+		},
+		{
+			"id": "canopy_mid",
+			"label": "Middle Foliage Tier",
+			"role": "base",
+			"shape": "cone",
+			"material": "#193324",
+			"roughness": 0.86,
+			"pos": [0, 3.85, 0],
+			"rotDeg": [0, 20, 0],
+			"radiusBottom": 1.06,
+			"height": 1.9,
+			"segments": 10,
+			"castShadow": true
+		},
+		{
+			"id": "canopy_crown",
+			"label": "Upper Crown Spire",
+			"role": "base",
+			"shape": "cone",
+			"material": "#1f3d2b",
+			"roughness": 0.84,
+			"pos": [0, 4.82, 0],
+			"rotDeg": [0, 42, 0],
+			"radiusBottom": 0.72,
+			"height": 1.5,
+			"segments": 9,
+			"castShadow": true
+		}
+	]
+}

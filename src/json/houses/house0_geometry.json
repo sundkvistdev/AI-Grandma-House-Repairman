@@ -138,7 +138,14 @@
 		"hingePos": [-0.6, 1.11, 7.0],
 		"width": 1.2,
 		"height": 2.24,
-		"thickness": 0.07
+		"thickness": 0.07,
+		"interactable": {
+			"enabled": true,
+			"label": "Front Door (Toggle)",
+			"outlineColor": "#ffffff",
+			"routineId": "interact_front_door"
+		},
+		"routineId": "interact_front_door"
 	},
 	"furnishings": [
 		{ "kind": "rug", "size": [3.4, 0.02, 2.6], "pos": [-1.1, 0.02, 0.1], "material": "rugFabric" },
@@ -163,6 +170,98 @@
 		{ "kind": "box", "size": [1.82, 0.18, 1.42], "pos": [-2.8, 3.68, -2.85], "material": "bedQuilt" },
 		{ "kind": "box", "size": [0.72, 0.14, 0.42], "pos": [-2.8, 3.74, -3.92], "material": "bedLinen" },
 		{ "kind": "box", "size": [0.55, 0.58, 0.55], "pos": [-1.45, 3.29, -4.05], "material": "trimWood" }
+	],
+	"props": [
+		{
+			"id": "prop_street_light",
+			"partId": "street_light",
+			"label": "Street Lamp",
+			"pos": [-5.2, 0.0, 6.4],
+			"rotDeg": [0, 25, 0],
+			"scale": [1, 1, 1],
+			"colliderEnabled": true,
+			"castShadow": true
+		},
+		{
+			"id": "prop_mailbox",
+			"partId": "mailbox_post",
+			"label": "Front Mailbox",
+			"pos": [1.55, 0.0, 9.2],
+			"rotDeg": [0, -18, 0],
+			"scale": [1, 1, 1],
+			"colliderEnabled": true,
+			"castShadow": true
+		},
+		{
+			"id": "prop_utility_meter",
+			"partId": "utility_meter_box",
+			"label": "Exterior Utility Meter",
+			"pos": [3.08, 1.38, 4.8],
+			"rotDeg": [0, 90, 0],
+			"scale": [1, 1, 1],
+			"colliderEnabled": true,
+			"castShadow": true
+		},
+		{
+			"id": "prop_garden_bench",
+			"partId": "garden_bench",
+			"label": "Front Porch Bench",
+			"pos": [-1.95, 0.0, 7.85],
+			"rotDeg": [0, 0, 0],
+			"scale": [1, 1, 1],
+			"colliderEnabled": true,
+			"castShadow": true
+		},
+		{
+			"id": "prop_pine_west_front",
+			"partId": "pine_tree",
+			"label": "Pine Tree (West Front)",
+			"pos": [-10.5, 0.0, 4.5],
+			"rotDeg": [0, 18, 0],
+			"scale": [1.05, 1.08, 1.05],
+			"colliderEnabled": true,
+			"castShadow": true
+		},
+		{
+			"id": "prop_pine_west_back",
+			"partId": "pine_tree",
+			"label": "Pine Tree (West Back)",
+			"pos": [-10.0, 0.0, -4.5],
+			"rotDeg": [0, 72, 0],
+			"scale": [0.95, 0.96, 0.95],
+			"colliderEnabled": true,
+			"castShadow": true
+		},
+		{
+			"id": "prop_pine_east_front",
+			"partId": "pine_tree",
+			"label": "Pine Tree (East Front)",
+			"pos": [7.2, 0.0, 4.5],
+			"rotDeg": [0, 140, 0],
+			"scale": [1.1, 1.12, 1.1],
+			"colliderEnabled": true,
+			"castShadow": true
+		},
+		{
+			"id": "prop_pine_east_back",
+			"partId": "pine_tree",
+			"label": "Pine Tree (East Back)",
+			"pos": [7.6, 0.0, -2.5],
+			"rotDeg": [0, 215, 0],
+			"scale": [0.92, 0.95, 0.92],
+			"colliderEnabled": true,
+			"castShadow": true
+		},
+		{
+			"id": "prop_pine_north",
+			"partId": "pine_tree",
+			"label": "Pine Tree (Backyard)",
+			"pos": [-2.5, 0.0, -10.5],
+			"rotDeg": [0, 300, 0],
+			"scale": [1.02, 1.05, 1.02],
+			"colliderEnabled": true,
+			"castShadow": true
+		}
 	],
 	"colliders": [
 		{ "minX": -3.1, "maxX": -0.62, "minY": 0, "maxY": 3.2, "minZ": 6.9, "maxZ": 7.1 },

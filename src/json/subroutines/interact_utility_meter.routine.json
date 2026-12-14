@@ -1,0 +1,42 @@
+{
+	"id": "interact_utility_meter",
+	"name": "Utility Meter Solver Telemetry",
+	"description": "Queries the core CircuitSolver for live house wattage, current draw, mains state, and fault hazards.",
+	"steps": [
+		{
+			"type": "read_solver",
+			"query": "mains_on",
+			"storeSignal": "mains_on"
+		},
+		{
+			"type": "read_solver",
+			"query": "total_watts",
+			"storeSignal": "meter_watts"
+		},
+		{
+			"type": "read_solver",
+			"query": "total_amps",
+			"storeSignal": "meter_amps"
+		},
+		{
+			"type": "read_solver",
+			"query": "hazard_count",
+			"storeSignal": "meter_hazards"
+		},
+		{
+			"type": "read_solver",
+			"query": "short_circuit",
+			"storeSignal": "meter_short"
+		},
+		{
+			"type": "play_sound",
+			"soundId": "click"
+		},
+		{
+			"type": "context_message",
+			"title": "Exterior Mains Meter Telemetry",
+			"message": "Main Breaker: {{mains_on}} | Total House Load: {{meter_watts}} W ({{meter_amps}} A) | Active Hazards: {{meter_hazards}} | Short Circuit: {{meter_short}}.",
+			"buttonLabel": "Close Meter"
+		}
+	]
+}

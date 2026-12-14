@@ -192,6 +192,22 @@ export namespace HouseLoaderTypes {
 		sourceElementId?: string;
 	}
 
+	export interface HousePropPlacementDef {
+		id: string;
+		partId: string;
+		label?: string;
+		layerId?: string;
+		pos: [number, number, number];
+		rotDeg?: [number, number, number];
+		scale?: [number, number, number];
+		colliderEnabled?: boolean;
+		castShadow?: boolean;
+		interactable?: InteractableComponentDef;
+		routineId?: string;
+		/** Optional default signal key/value overrides for subpart lighting/indicators */
+		signalOverrides?: Record<string, number | boolean | string>;
+	}
+
 	export interface HouseGeometryDefinition {
 		layers?: EditorCoreTypes.EditorLayerDef[];
 		ceilingsAndFloors: HouseBoxElement[];
@@ -204,8 +220,11 @@ export namespace HouseLoaderTypes {
 			width: number;
 			height: number;
 			thickness: number;
+			interactable?: InteractableComponentDef;
+			routineId?: string;
 		};
 		furnishings: HouseBoxElement[];
+		props?: HousePropPlacementDef[];
 		colliders: HouseColliderDef[];
 	}
 
